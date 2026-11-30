@@ -1204,6 +1204,14 @@
     h += '<input class="field mb12" type="number" min="5" max="200" id="st-gc" value="' + (d.settings.dailyCards || 15) + '">';
     h += '<button class="btn primary block" id="st-save">保存</button>';
     h += '</div>';
+
+    h += '<div class="card"><div class="b sm mb8">版本</div>' +
+      '<div class="row between tiny"><span class="dim">当前版本</span><span class="b">v' + esc(CFG.version || '未知') + '</span></div>' +
+      '<div class="row between tiny mt8"><span class="dim">题库 / 卡片 / 导图</span><span>' +
+      DB.bank.length + ' / ' + DB.cards.length + ' / ' + (DB.mind.chapters || []).length + ' 章</span></div>' +
+      '<button class="btn ghost block mt12" id="st-update">检查更新</button>' +
+      '<div class="tiny dim mt8">如果同学说「还是旧版」，让 ta 在这里点一下「检查更新」。</div></div>';
+
     h += '<div class="card"><div class="b sm mb8">危险操作</div>' +
       '<button class="btn danger block" id="st-reset">清空全部学习数据</button>' +
       '<div class="tiny dim mt8">会删除打卡、刷题记录、待办。请谨慎。</div></div>';
@@ -1213,6 +1221,30 @@
       d.settings.dailyQuiz = +$('#st-gq').value || 20;
       d.settings.dailyCards = +$('#st-gc').value || 15;
       S.save(true); toast('已保存'); back();
+    };
+    $('#st-update').onclick = function () {
+      if (!('serviceWorker' in navigator)) { toast('此浏览器不支持，请直接刷新页面'); return; }
+      toast('正在检查…');
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg) { location.reload(); return; }
+        return reg.update().catch(function () { }).then(function () {
+          return new Promise(function (res) { setTimeout(res, 1500); }).then(function () {
+            if (reg.waiting || reg.installing) {
+              toast('发现新版本，正在更新…');
+              if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+              setTimeout(function () { location.reload(); }, 900);
+            } else {
+              openSheet('<div class="b mb12">已是最新版</div>' +
+                '<div class="tiny dim">当前版本 v' + esc(CFG.version || '未知') + '</div>' +
+                '<div class="tiny dim mt8">如果页面内容仍像旧的，说明是浏览器缓存。' +
+                '试试：关闭这个页面，从桌面图标重新打开；或在浏览器里清除本站点数据后重新添加。</div>' +
+                '<button class="btn primary block mt16" id="up-ok">知道了</button>');
+              var b = document.getElementById('up-ok');
+              if (b) b.onclick = closeSheet;
+            }
+          });
+        });
+      }).catch(function () { location.reload(); });
     };
     $('#st-reset').onclick = function () {
       openSheet('<div class="b mb12">确定清空所有学习数据？</div>' +
@@ -1507,10 +1539,44 @@
         setTimeout(function () { Cloud.sync(); }, 1200);
       }
 
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw.js').catch(function () { });
+      if ('serviceWorker' in navigator) setupSW();
+    });
+  }
+
+  /* ---------------- Service Worker：自动更新 ---------------- */
+  function setupSW() {
+    var hadController = !!navigator.serviceWorker.controller;
+    var reloading = false;
+
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'UPDATED') {
+        toast('App 已更新到最新版');
       }
     });
+
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // 首次安装时不算「更新」，避免刚打开就刷新
+      if (!hadController || reloading) return;
+      reloading = true;
+      location.reload();
+    });
+
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(function (reg) {
+        try { reg.update(); } catch (e) { }
+        setInterval(function () { try { reg.update(); } catch (e) { } }, 60 * 60 * 1000);
+
+        reg.addEventListener('updatefound', function () {
+          var nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', function () {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              nw.postMessage({ type: 'SKIP_WAITING' });
+            }
+          });
+        });
+      })
+      .catch(function () { });
   }
 
   /* 暴露给子视图使用 */
