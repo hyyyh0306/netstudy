@@ -9,13 +9,15 @@
  *     supabaseUrl 形如  https://abcdefghijk.supabase.co
  *     supabaseAnonKey 是一长串 eyJ 开头的字符串
  *
- *  注意：anonKey 是公开密钥，可以放在前端，它是靠数据库规则
- *  （RLS）保护的，不要填 service_role 那个密钥。
+ *  注意：这个 key 是公开密钥，可以放在前端，它是靠数据库规则
+ *  （RLS）保护的。新版 Supabase 叫 publishable key（sb_publishable_ 开头），
+ *  旧版叫 anon public（eyJ 开头）——两种都支持。
+ *  千万不要填 secret key / service_role 那个密钥。
  * ======================================================= */
 window.APP_CONFIG = {
-  supabaseUrl: '',            // 例如 https://abcdefghijk.supabase.co
-  supabaseAnonKey: '',        // 例如 eyJhbGciOiJIUzI1NiIsInR5cCI6...
-  authDomain: 'netstudy.local',   // 学号映射成邮箱用的后缀，建好后别改
+  supabaseUrl: 'https://hvpttvfwqbwcozetjudr.supabase.co',            // 形如 https://abcdefghijk.supabase.co
+  supabaseAnonKey: 'sb_publishable_4pLUdqi1aEn2KjSBflTsSA_X5Oya8Te',        // sb_publishable_... 或 eyJhbGciOiJIUzI1NiIs...
+  authDomain: 'netstudy.app', // 学号映射成邮箱用的后缀，建好后别改
 
   // ---- 班级信息（可自行修改）----
   className: '计算机网络',

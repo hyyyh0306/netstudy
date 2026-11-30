@@ -404,7 +404,7 @@
     h += '<span class="pill gray">' + CH[q.chapter].short + '</span>';
     h += '</div>';
 
-    h += '<div class="qcard">';
+    h += '<div class="qcard" data-qid="' + esc(q.id) + '" data-qtype="' + esc(q.type) + '">';
     h += '<div class="qmeta">';
     h += '<span class="pill">' + (TYPE[q.type] || q.type) + '</span>';
     if (q.knowledge) h += '<span class="pill gray ellipsis" style="max-width:52%">' + esc(q.knowledge.split('——').pop()) + '</span>';
@@ -889,7 +889,7 @@
       '<div class="bar grow" style="height:5px"><i style="width:' + (p.i * 100 / p.items.length) + '%"></i></div>' +
       '<span class="pill gray">第' + c.ch + '章</span></div>';
 
-    h += '<div class="flip" id="flip"><div class="flip-inner">';
+    h += '<div class="flip" id="flip" data-cid="' + esc(c.id) + '"><div class="flip-inner">';
     h += '<div class="flip-face flip-front">';
     h += '<div class="flip-tag"><span class="pill">' + esc(c.tag || '必背') + '</span></div>';
     h += '<div class="fq">' + esc(c.q) + '</div>';
@@ -1275,12 +1275,33 @@
       h += '<div class="row between tiny mt8"><span class="dim">上次同步</span><span>' +
         (S.data.cloud.lastSync ? fmtTime(S.data.cloud.lastSync) : '从未') + '</span></div>';
       h += '<button class="btn primary block mt16" id="cl-sync">立即同步</button>';
+      h += '<button class="btn ghost block mt8" id="cl-test">连接自检（推荐先点这个）</button>';
       h += '<button class="btn plain block mt8" id="cl-out">退出登录</button>';
       h += '</div>';
+      h += '<div class="card flat"><div class="tiny muted">「连接自检」会逐项检查：档案读取、管理员名单、数据上报。' +
+        '有任何一项红叉，把提示原文发给课代表。</div></div>';
       view.innerHTML = h;
       $('#cl-sync').onclick = function () {
         toast('同步中…');
         Cloud.sync().then(function (ok) { toast(ok ? '同步成功' : '同步失败，检查网络'); VIEWS.cloud(); });
+      };
+      $('#cl-test').onclick = function () {
+        openSheet('<div class="b mb12">连接自检中…</div><div class="tiny dim">正在逐项检查</div>');
+        Cloud.selfTest().then(function (list) {
+          var bad = list.filter(function (x) { return !x.ok; }).length;
+          var s = '<div class="b mb12">' + (bad ? '⚠️ ' + bad + ' 项有问题' : '✅ 全部通过') + '</div>';
+          list.forEach(function (x) {
+            s += '<div class="row" style="gap:9px;padding:9px 0;border-bottom:1px solid var(--line);align-items:flex-start">' +
+              '<span style="flex:0 0 auto">' + (x.ok ? '✅' : '❌') + '</span>' +
+              '<div class="grow"><div class="sm b">' + esc(x.name) + '</div>' +
+              (x.msg ? '<div class="tiny ' + (x.ok ? 'dim' : '') + '" style="margin-top:2px;color:' +
+                (x.ok ? 'var(--text-3)' : 'var(--bad)') + ';line-height:1.5">' + esc(x.msg) + '</div>' : '') +
+              '</div></div>';
+          });
+          s += '<button class="btn primary block mt16" id="st-ok">知道了</button>';
+          $('#sheet-body').innerHTML = s;
+          $('#st-ok').onclick = closeSheet;
+        });
       };
       $('#cl-out').onclick = function () {
         Cloud.signOut().then(function () { toast('已退出'); VIEWS.cloud(); });
@@ -1305,16 +1326,38 @@
       if (pw.length < 6) { toast('密码至少 6 位'); return; }
       if (!S.data.profile.sid) { S.data.profile.sid = sid; S.save(true); }
       toast('登录中…');
-      Cloud.signIn(sid, pw, S.data.profile.name || sid).catch(function (e) {
-        if (/invalid|credentials|not found|400/i.test(e.message || '')) {
-          return Cloud.signUp(sid, pw, S.data.profile.name || sid);
+      var nm = S.data.profile.name || sid;
+      Cloud.signIn(sid, pw, nm).catch(function (e) {
+        var msg = (e.message || '').toLowerCase();
+        if (/email not confirmed/.test(msg)) {
+          throw new Error('云端还没关掉邮箱验证。去 Supabase → Authentication → Sign In / Providers → Email，把 Confirm email 关掉。');
+        }
+        if (/invalid login credentials|user not found|invalid_grant/.test(msg)) {
+          // 没注册过 → 自动注册；否则就是密码错了
+          return Cloud.signUp(sid, pw, nm).catch(function (e2) {
+            var m2 = (e2.message || '').toLowerCase();
+            if (/already registered|already exists|duplicate/.test(m2)) {
+              throw new Error('这个学号已经注册过了，密码不对。想想上次设的密码；实在想不起来让课代表在 Supabase 后台帮你重置。');
+            }
+            throw e2;
+          });
         }
         throw e;
       }).then(function () {
         toast('登录成功');
         VIEWS.cloud();
       }).catch(function (e) {
-        toast('失败：' + (e.message || '未知错误'));
+        var m = e.message || '未知错误';
+        if (/failed to fetch|networkerror|load failed/i.test(m)) {
+          m = '连不上云端。检查一下手机网络，以及 config.js 里的 supabaseUrl 是否填对。';
+        } else if (/row-level security|permission denied|42501/i.test(m)) {
+          m = '数据库权限没配好。确认 supabase-schema.sql 已经完整执行过一次。';
+        }
+        openSheet('<div class="b mb12">登录失败</div>' +
+          '<div class="sm muted" style="line-height:1.6">' + esc(m) + '</div>' +
+          '<button class="btn primary block mt16" id="er-ok">知道了</button>');
+        var b = document.getElementById('er-ok');
+        if (b) b.onclick = closeSheet;
       });
     };
   };
@@ -1330,15 +1373,17 @@
     view.innerHTML = '<div class="empty"><div class="boot-spin" style="border-color:var(--line);border-top-color:var(--brand);margin:0 auto"></div><div class="mt12">正在读取班级数据…</div></div>';
 
     Cloud.fetchClass().then(function (r) {
-      renderAdmin(r.profiles, r.stats);
+      renderAdmin(r.profiles, r.stats, r.admins);
     }).catch(function (e) {
       view.innerHTML = '<div class="empty"><div class="e1">⚠️</div>读取失败：' + esc(e.message) +
         '<br><span class="tiny">如果提示权限不足，说明当前账号不是管理员。请在建库时把自己设为管理员。</span></div>';
     });
   };
 
-  function renderAdmin(profiles, stats) {
+  function renderAdmin(profiles, stats, admins) {
     var today = S.todayKey();
+    var adminIds = {};
+    (admins || []).forEach(function (a) { adminIds[a.user_id] = 1; });
     var byUser = {};
     stats.forEach(function (s) {
       var u = s.user_id;
@@ -1346,7 +1391,7 @@
       byUser[u].days.push(s.day);
       if (!byUser[u].latest || s.day > byUser[u].latest.day) byUser[u].latest = s;
       byUser[u].totalQ += s.quiz || 0;
-      byUser[u].totalR += s.right || 0;
+      byUser[u].totalR += s.correct || 0;
     });
 
     var rows = profiles.map(function (p) {
@@ -1355,7 +1400,7 @@
       return {
         sid: p.sid,
         name: p.name || p.sid,
-        isAdmin: !!p.is_admin,
+        isAdmin: !!adminIds[p.id],
         todayQuiz: (l.day === today ? l.quiz : 0) || 0,
         totalQuiz: b.totalQ,
         accuracy: b.totalQ ? Math.round(b.totalR * 100 / b.totalQ) : 0,
