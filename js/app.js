@@ -1,0 +1,1479 @@
+/* =========================================================
+ *  app.js —— 主逻辑：路由 + 六大模块
+ *  今日 / 刷题 / 导图 / 背书 / 待办 / 我的（含管理端）
+ * ======================================================= */
+(function () {
+  'use strict';
+
+  var CFG = window.APP_CONFIG || {};
+  var S = window.Store;
+  var SRS = window.SRS;
+
+  var CH = {
+    1: { name: '概述', short: '概述' },
+    2: { name: '物理层', short: '物理层' },
+    3: { name: '数据链路层', short: '链路层' },
+    4: { name: '网络层', short: '网络层' },
+    5: { name: '传输层', short: '传输层' },
+    6: { name: '应用层', short: '应用层' },
+    7: { name: '网络安全', short: '安全' },
+    8: { name: '音视频', short: '音视频' },
+    9: { name: '无线网络', short: '无线' }
+  };
+
+  var TYPE = {
+    single: '单选', multiple: '多选', judge: '判断',
+    blank: '填空', term: '名词解释', short: '简答',
+    calc: '计算', comp: '综合'
+  };
+
+  /* ---------------- 运行时数据 ---------------- */
+  var DB = { bank: [], mind: { chapters: [] }, cards: [] };
+  var BY_ID = {};
+
+  /* ---------------- DOM 工具 ---------------- */
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var view = $('#view');
+  var topTitle = $('#top-title');
+  var topSub = $('#top-sub');
+  var topbar = $('#topbar');
+  var btnBack = $('#btn-back');
+  var btnAct = $('#btn-act');
+  var tabbar = $('#tabbar');
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function toast(msg) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+
+  function openSheet(html) {
+    var w = $('#sheet');
+    $('#sheet-body').innerHTML = html;
+    w.hidden = false;
+    requestAnimationFrame(function () { w.classList.add('open'); });
+    return w;
+  }
+  function closeSheet() {
+    var w = $('#sheet');
+    w.classList.remove('open');
+    setTimeout(function () { w.hidden = true; $('#sheet-body').innerHTML = ''; }, 240);
+  }
+
+  /* ---------------- 路由 ---------------- */
+  var stack = [];
+
+  function setTop(title, sub) {
+    topTitle.textContent = title || '';
+    topSub.textContent = sub || '';
+    document.title = (title ? title + ' · ' : '') + '计网复习';
+  }
+
+  function go(tab, name, params, title, sub) {
+    stack.push({ tab: tab, name: name, params: params || {}, title: title, sub: sub });
+    render();
+  }
+
+  function switchTab(tab) {
+    stack = [{ tab: tab, name: tab, params: {} }];
+    render();
+  }
+
+  function back() {
+    if (stack.length > 1) { stack.pop(); render(); }
+  }
+
+  function cur() { return stack[stack.length - 1]; }
+
+  var TAB_TITLE = {
+    home: ['今日', ''],
+    quiz: ['刷题', ''],
+    mind: ['思维导图', ''],
+    recite: ['背书', ''],
+    todo: ['待办', ''],
+    me: ['我的', '']
+  };
+
+  function render() {
+    var st = cur();
+    if (!st) return;
+    var isRoot = stack.length === 1;
+    btnBack.hidden = isRoot;
+    btnAct.hidden = true;
+
+    if (isRoot) {
+      var tt = TAB_TITLE[st.tab] || [st.tab, ''];
+      setTop(tt[0], tt[1]);
+    }
+
+    Array.prototype.forEach.call(tabbar.children, function (b) {
+      b.classList.toggle('active', b.dataset.tab === st.tab);
+    });
+    tabbar.style.display = isRoot ? '' : 'none';
+    view.classList.toggle('no-tab', !isRoot);
+
+    var fn = VIEWS[st.name] || VIEWS[st.tab];
+    if (fn) fn(st.params, st);
+    view.scrollTop = 0;
+  }
+
+  /* ---------------- 子视图栈解析：返回"根 tab" ---------------- */
+  function rootTabOf(name) {
+    if (name === 'home' || name === 'quiz' || name === 'mind' ||
+        name === 'recite' || name === 'todo' || name === 'me') return name;
+    if (name.indexOf('quiz') === 0 || name === 'bigList' || name === 'bigDetail') return 'quiz';
+    if (name.indexOf('mind') === 0) return 'mind';
+    if (name.indexOf('recite') === 0) return 'recite';
+    if (name.indexOf('todo') === 0) return 'todo';
+    if (name.indexOf('me') === 0 || name === 'admin' || name === 'settings' ||
+        name === 'cloud') return 'me';
+    return 'home';
+  }
+
+  /* =========================================================
+   *  今日
+   * ======================================================= */
+  var VIEWS = {};
+
+  VIEWS.home = function () {
+    var d = S.data;
+    var sum = S.summary();
+    var gq = d.settings.dailyQuiz || 20;
+    var gc = d.settings.dailyCards || 15;
+    var checked = S.isCheckedIn();
+    var streak = S.streak();
+    var hour = new Date().getHours();
+    var greet = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+    var who = d.profile.name ? '，' + esc(d.profile.name) : '';
+
+    var quizPct = Math.min(100, Math.round((sum.todayQuiz || 0) * 100 / gq));
+    var cardPct = Math.min(100, Math.round((sum.todayCards || 0) * 100 / gc));
+
+    var examLine = '';
+    var examDate = d.examDate || CFG.examDate || '';
+    if (examDate) {
+      var left = window.daysBetween(S.todayKey(), examDate);
+      examLine = left >= 0 ? '距考试 ' + left + ' 天' : '考试已结束';
+    }
+
+    var recent = S.recent(14);
+    var hmMax = 1;
+    recent.forEach(function (r) { hmMax = Math.max(hmMax, r.q + r.c * 2); });
+
+    var h = '';
+
+    h += '<div class="hero">';
+    h += '<div class="row between"><div>';
+    h += '<div class="hero-t">' + greet + who + '</div>';
+    h += '<div class="hero-s">' + (examLine || '每天一点点，考前不慌张') + '</div>';
+    h += '</div>';
+    h += '<div class="ring"><svg viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="27"/>' +
+      '<circle class="fgc" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="' +
+      (169.6 * (1 - (checked ? 1 : 0))) + '"/></svg>' +
+      '<div class="txt">' + (checked ? '已打卡' : '未打卡') + '</div></div>';
+    h += '</div>';
+    h += '<div class="hero-grid">';
+    h += '<div class="hero-stat"><b>' + streak + '</b><span>连续打卡</span></div>';
+    h += '<div class="hero-stat"><b>' + (sum.todayQuiz || 0) + '</b><span>今日刷题</span></div>';
+    h += '<div class="hero-stat"><b>' + (sum.todayCards || 0) + '</b><span>今日背卡</span></div>';
+    h += '<div class="hero-stat"><b>' + (sum.accuracy || 0) + '%</b><span>总正确率</span></div>';
+    h += '</div>';
+    h += '</div>';
+
+    if (!checked) {
+      h += '<button class="btn primary block mt12" id="do-checkin">👋 今日打卡</button>';
+    }
+
+    // 今日任务
+    h += '<div class="sec-title"><span>今日任务</span><span class="dim tiny">目标可改</span></div>';
+    h += taskRow('刷碎片题 ' + (sum.todayQuiz || 0) + '/' + gq, quizPct >= 100, quizPct, 'quiz');
+    h += taskRow('背卡片 ' + (sum.todayCards || 0) + '/' + gc, cardPct >= 100, cardPct, 'recite');
+    var mmToday = (S.day().mm || 0);
+    h += taskRow('看 1 个导图' + (mmToday ? '（已完成 ' + mmToday + '）' : ''), mmToday >= 1, mmToday >= 1 ? 100 : 0, 'mind');
+
+    // 快捷
+    h += '<div class="sec-title"><span>开始复习</span></div>';
+    h += '<div class="quick">';
+    h += qi('📝', 'b', '碎片刷题', 'quiz');
+    h += qi('🧠', 'p', '思维导图', 'mind');
+    h += qi('📖', 'g', '背卡片', 'recite');
+    h += qi('✍️', 'o', '大题攻坚', 'bigList');
+    h += '</div>';
+
+    // 最近 14 天
+    h += '<div class="sec-title"><span>最近 14 天</span><span class="dim tiny">颜色越深学得越多</span></div>';
+    h += '<div class="card" style="padding:14px">';
+    h += '<div class="hm">';
+    recent.forEach(function (r) {
+      var v = r.q + r.c * 2;
+      var lvl = v === 0 ? '' : v < hmMax * 0.25 ? ' l1' : v < hmMax * 0.5 ? ' l2' : v < hmMax * 0.8 ? ' l3' : ' l4';
+      h += '<i class="' + lvl + '" title="' + r.date + '"></i>';
+    });
+    h += '</div>';
+    h += '<div class="row between tiny dim" style="margin-top:8px"><span>' +
+      esc(recent[0] ? recent[0].date.slice(5) : '') + '</span><span>今天</span></div>';
+    h += '</div>';
+
+    // 各章掌握
+    h += '<div class="sec-title"><span>各章掌握度</span><span class="dim tiny">点一下直接练</span></div>';
+    h += '<div class="card" style="padding:14px 16px">';
+    [1, 2, 3, 4, 5, 6, 7].forEach(function (ch) {
+      if (!CH[ch]) return;
+      var n = DB.bank.filter(function (q) { return q.chapter === ch; }).length;
+      if (!n) return;
+      var pct = SRS.chapterMastery(DB.bank, ch);
+      h += '<div style="margin-bottom:11px" data-ch="' + ch + '" class="chrow">' +
+        '<div class="row between tiny" style="margin-bottom:5px">' +
+        '<span class="b">第' + ch + '章 ' + CH[ch].name + '</span>' +
+        '<span class="dim">' + pct + '%</span></div>' +
+        '<div class="bar ' + (pct >= 70 ? 'ok' : pct >= 35 ? '' : 'warn') + '"><i style="width:' + pct + '%"></i></div></div>';
+    });
+    h += '</div>';
+
+    view.innerHTML = h;
+
+    var ci = $('#do-checkin');
+    if (ci) ci.onclick = function () {
+      if (S.checkIn()) {
+        toast('打卡成功，已连续 ' + S.streak() + ' 天 🎉');
+        if (window.Cloud && Cloud.isSignedIn()) Cloud.sync();
+        VIEWS.home();
+      }
+    };
+
+    Array.prototype.forEach.call(view.querySelectorAll('.quick button'), function (b) {
+      b.onclick = function () {
+        var t = b.dataset.go;
+        if (t === 'bigList') go('quiz', 'bigList', {}, '大题攻坚');
+        else switchTab(t);
+      };
+    });
+
+    Array.prototype.forEach.call(view.querySelectorAll('.chrow'), function (r) {
+      r.onclick = function () {
+        var ch = +r.dataset.ch;
+        startQuiz({ chapter: ch, priority: 'smart' });
+      };
+    });
+
+    Array.prototype.forEach.call(view.querySelectorAll('.task'), function (r) {
+      r.onclick = function () {
+        var t = r.dataset.go;
+        if (t === 'bigList') go('quiz', 'bigList', {}, '大题攻坚'); else switchTab(t);
+      };
+    });
+  };
+
+  function taskRow(label, done, pct, goTab) {
+    return '<div class="task' + (done ? ' done' : '') + '" data-go="' + goTab + '">' +
+      '<div class="tk">✓</div>' +
+      '<div class="grow"><div class="tt">' + esc(label) + '</div>' +
+      '<div class="bar mt8" style="height:4px"><i style="width:' + (pct || 0) + '%"></i></div></div>' +
+      '<div class="dim">›</div></div>';
+  }
+
+  function qi(icon, cls, label, goTab) {
+    return '<button data-go="' + goTab + '"><span class="qi ' + cls + '">' + icon + '</span>' + esc(label) + '</button>';
+  }
+
+  /* =========================================================
+   *  刷题 —— 入口
+   * ======================================================= */
+  var quizPick = { chapter: 0, priority: 'smart' };
+
+  VIEWS.quiz = function () {
+    var sum = S.summary();
+    var quick = DB.bank.filter(function (q) { return q.mode === 'quick'; });
+    var deep = DB.bank.filter(function (q) { return q.mode === 'deep'; });
+    var seen = quick.filter(function (q) { return S.qp(q.id); }).length;
+
+    var h = '';
+    h += '<div class="grid2 mb12">';
+    h += '<div class="stat b"><b>' + quick.length + '</b><span>碎片题总数</span></div>';
+    h += '<div class="stat g"><b>' + seen + '</b><span>已练过</span></div>';
+    h += '</div>';
+
+    h += '<div class="card" style="background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff;box-shadow:0 10px 26px -14px var(--brand)">';
+    h += '<div class="row between"><div>';
+    h += '<div style="font-size:17px;font-weight:700">碎片刷题</div>';
+    h += '<div class="tiny" style="opacity:.86;margin-top:3px">排队、等车的两三分钟就能练几道</div>';
+    h += '</div><div style="font-size:30px">📝</div></div>';
+    h += '<div class="tiny" style="opacity:.9;margin-top:12px">选择 · 判断 · 简单填空 ｜ 不涉及计算</div>';
+    h += '<button class="btn block mt12" id="go-quick" style="background:#fff;color:var(--brand)">开始刷题</button>';
+    h += '</div>';
+
+    h += '<div class="card">';
+    h += '<div class="row between"><div>';
+    h += '<div style="font-size:16px;font-weight:700">大题攻坚</div>';
+    h += '<div class="tiny dim" style="margin-top:3px">计算题 / 简答 / 综合 —— 坐下来认真写</div>';
+    h += '</div><div style="font-size:26px">✍️</div></div>';
+    h += '<button class="btn ghost block mt12" id="go-big">进入大题（' + deep.length + ' 道）</button>';
+    h += '</div>';
+
+    h += '<div class="sec-title"><span>练哪一章</span></div>';
+    h += '<div class="chips" id="chips">';
+    h += '<button class="chip on" data-ch="0">全部</button>';
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(function (ch) {
+      var n = quick.filter(function (q) { return q.chapter === ch; }).length;
+      if (n) h += '<button class="chip" data-ch="' + ch + '">' + CH[ch].short + ' ' + n + '</button>';
+    });
+    h += '</div>';
+
+    h += '<div class="sec-title"><span>怎么出题</span></div>';
+    h += '<div class="seg" id="prio">' +
+      '<button class="on" data-p="smart">智能（薄弱优先）</button>' +
+      '<button data-p="new">只出没做过的</button>' +
+      '<button data-p="wrong">只练错题</button>' +
+      '<button data-p="all">随机</button></div>';
+
+    h += '<div class="card mt12 flat"><div class="tiny muted">💡 智能模式会优先推：到期待复习的、以前做错的、刚学会还不牢的题。做错的题会重新进入队列。</div></div>';
+
+    view.innerHTML = h;
+
+    $('#go-quick').onclick = function () { startQuiz(quizPick); };
+    $('#go-big').onclick = function () { go('quiz', 'bigList', {}, '大题攻坚'); };
+    Array.prototype.forEach.call(view.querySelectorAll('#chips .chip'), function (b) {
+      b.onclick = function () {
+        Array.prototype.forEach.call(view.querySelectorAll('#chips .chip'), function (x) { x.classList.remove('on'); });
+        b.classList.add('on');
+        quizPick.chapter = +b.dataset.ch;
+      };
+    });
+    Array.prototype.forEach.call(view.querySelectorAll('#prio button'), function (b) {
+      b.onclick = function () {
+        Array.prototype.forEach.call(view.querySelectorAll('#prio button'), function (x) { x.classList.remove('on'); });
+        b.classList.add('on');
+        quizPick.priority = b.dataset.p;
+      };
+    });
+  };
+
+  /* ---------------- 刷题会话 ---------------- */
+
+  function startQuiz(opt) {
+    var pool = DB.bank.filter(function (q) { return q.mode === 'quick'; });
+    if (opt.chapter) pool = pool.filter(function (q) { return q.chapter === opt.chapter; });
+    if (!pool.length) { toast('这一章还没有碎片题'); return; }
+    var items = SRS.pickQuestions(pool, 15, opt.priority || 'smart');
+    if (!items.length) {
+      toast(opt.priority === 'wrong' ? '还没有错题，先去刷点题吧' : '没有符合条件的题');
+      return;
+    }
+    go('quiz', 'quizSession', { items: items, i: 0, right: 0, title: opt.chapter ? '第' + opt.chapter + '章 ' + CH[opt.chapter].name : '碎片刷题' }, opt.chapter ? '第' + opt.chapter + '章 · ' + CH[opt.chapter].name : '碎片刷题');
+  }
+
+  VIEWS.quizSession = function (p) {
+    var q = p.items[p.i];
+    if (!q) return;
+    setTop(p.title || '刷题', (p.i + 1) + ' / ' + p.items.length + '　已对 ' + p.right);
+    renderQuestion(q, p, false);
+  };
+
+  var BLANK_RE = /[（(][\s\u3000]*[）)]/g;   // 兼容（　）与（ ）两种写法
+
+  function stemHTML(q) {
+    var s = esc(q.stem);
+    // 填空题的空位渲染成下划线
+    s = s.replace(/[（(][\s\u3000]*[）)]/g, '<span class="blk"></span>');
+    return s;
+  }
+
+  function countBlanks(q) {
+    var m = (q.stem || '').match(/[（(][\s\u3000]*[）)]/g);
+    return m ? m.length : 0;
+  }
+
+  function renderQuestion(q, p, revealed) {
+    var picked = [];
+    var answered = false;
+    var isMulti = q.type === 'multiple';
+    var isBlank = q.type === 'blank';
+
+    var h = '';
+    h += '<div class="quizbar">';
+    h += '<span>第 ' + (p.i + 1) + ' / ' + p.items.length + ' 题</span>';
+    h += '<div class="bar grow" style="height:5px"><i style="width:' + (p.i * 100 / p.items.length) + '%"></i></div>';
+    h += '<span class="pill gray">' + CH[q.chapter].short + '</span>';
+    h += '</div>';
+
+    h += '<div class="qcard">';
+    h += '<div class="qmeta">';
+    h += '<span class="pill">' + (TYPE[q.type] || q.type) + '</span>';
+    if (q.knowledge) h += '<span class="pill gray ellipsis" style="max-width:52%">' + esc(q.knowledge.split('——').pop()) + '</span>';
+    if (q.difficulty) h += '<span class="pill gray">' + esc(q.difficulty) + '</span>';
+    h += '</div>';
+    h += '<div class="qstem">' + stemHTML(q) + '</div>';
+
+    if (q.options && q.options.length >= 2) {
+      q.options.forEach(function (o) {
+        h += '<button class="opt" data-k="' + o.k + '"><span class="k">' + o.k + '</span><span class="grow">' + esc(o.t) + '</span></button>';
+      });
+    } else if (isBlank) {
+      var nb = Math.max(1, countBlanks(q));
+      h += '<div class="mt12">';
+      for (var i = 0; i < nb; i++) {
+        h += '<input class="field mt8 blankin" data-i="' + i + '" placeholder="第 ' + (i + 1) + ' 空" autocomplete="off">';
+      }
+      h += '</div>';
+    } else if (q.type === 'judge') {
+      h += '<button class="opt" data-k="对"><span class="k">✓</span><span class="grow">对</span></button>';
+      h += '<button class="opt" data-k="错"><span class="k">✕</span><span class="grow">错</span></button>';
+    }
+    h += '<div id="feedback"></div>';
+    h += '</div>';
+
+    // 底部操作
+    h += '<div class="quizfoot" id="qfoot">';
+    if (isMulti) {
+      h += '<button class="btn primary block" id="btn-submit">确认答案</button>';
+    } else if (isBlank) {
+      h += '<button class="btn primary block" id="btn-submit">确认答案</button>';
+    }
+    h += '</div>';
+
+    view.innerHTML = h;
+
+    var foot = $('#qfoot');
+    var opts = Array.prototype.slice.call(view.querySelectorAll('.opt'));
+
+    function lockOptions(correctKeys, chosen) {
+      opts.forEach(function (b) {
+        var k = b.dataset.k;
+        b.disabled = true;
+        if (correctKeys.indexOf(k) >= 0) b.classList.add('right');
+        else if (chosen.indexOf(k) >= 0) b.classList.add('wrong');
+        b.classList.remove('sel');
+      });
+    }
+
+    function judgeBlank() {
+      var inputs = Array.prototype.slice.call(view.querySelectorAll('.blankin'));
+      var user = inputs.map(function (i) { return norm(i.value); });
+      var ans = (q.answer || []).map(norm);
+      var nb = inputs.length;
+      var okCount = 0;
+      for (var i = 0; i < nb; i++) {
+        if (matchBlank(user[i], ans[i] !== undefined ? ans[i] : '')) okCount++;
+      }
+      return { ok: nb > 0 && okCount === nb, user: user, ans: q.answer || [] };
+    }
+
+    function finish(right, detail) {
+      if (answered) return;
+      answered = true;
+      S.recordAnswer(q.id, right);
+      if (right) p.right++;
+
+      var fb = $('#feedback');
+      var cls = right ? 'ok' : 'bad';
+      var head = right ? '✓ 答对了' : '✕ 答错了';
+      var body = '';
+
+      if (detail && detail.showAns) {
+        body += '<div class="mb8"><b>正确答案：</b>' + esc(detail.showAns) + '</div>';
+      }
+      if (q.explain) body += '<div>' + esc(q.explain) + '</div>';
+      else if (!detail.showAns) body += '<div>正确答案：' + esc((q.answer || []).join(' / ')) + '</div>';
+      if (q.knowledge) body += '<div class="dim tiny mt8">知识点：' + esc(q.knowledge) + '</div>';
+
+      fb.innerHTML = '<div class="explain ' + cls + '"><div class="eh">' + head + '</div>' + body + '</div>';
+
+      foot.innerHTML = '';
+      var nb = document.createElement('button');
+      nb.className = 'btn primary block';
+      nb.textContent = (p.i + 1 >= p.items.length) ? '完成本轮' : '下一题';
+      nb.onclick = function () {
+        p.i++;
+        if (p.i >= p.items.length) { finishSession(p); return; }
+        VIEWS.quizSession(p);
+      };
+      foot.appendChild(nb);
+      if (window.Cloud && Cloud.isSignedIn() && (p.i % 10 === 9)) Cloud.sync();
+    }
+
+    opts.forEach(function (b) {
+      b.onclick = function () {
+        if (answered) return;
+        var k = b.dataset.k;
+        if (isMulti) {
+          var idx = picked.indexOf(k);
+          if (idx >= 0) { picked.splice(idx, 1); b.classList.remove('sel'); }
+          else { picked.push(k); b.classList.add('sel'); }
+          return;
+        }
+        // 单选 / 判断：点了就判
+        picked = [k];
+        var ans = q.answer || [];
+        var right = ans.length === 1 && ans[0] === k;
+        lockOptions(ans, picked);
+        finish(right, { showAns: ans.join(' / ') });
+      };
+    });
+
+    var sub = $('#btn-submit');
+    if (sub) sub.onclick = function () {
+      if (answered) return;
+      if (isMulti) {
+        if (!picked.length) { toast('先选一下答案'); return; }
+        var ans = (q.answer || []).slice().sort();
+        var mine = picked.slice().sort();
+        var right = ans.length === mine.length && ans.every(function (x, i) { return x === mine[i]; });
+        lockOptions(q.answer || [], picked);
+        finish(right, { showAns: (q.answer || []).join('') });
+      } else if (isBlank) {
+        var r = judgeBlank();
+        Array.prototype.forEach.call(view.querySelectorAll('.blankin'), function (i) { i.disabled = true; });
+        finish(r.ok, { showAns: (q.answer || []).join(' ｜ ') });
+      }
+    };
+  }
+
+  function norm(s) {
+    return String(s == null ? '' : s)
+      .toLowerCase()
+      .replace(/[\s　，。,.;；、:：!！?？"'"'()（）\[\]【】]/g, '')
+      .replace(/[ａ-ｚ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
+      .replace(/[Ａ-Ｚ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); });
+  }
+
+  function matchBlank(user, ans) {
+    var u = norm(user), a = norm(ans);
+    if (!u) return false;
+    if (!a) return true;
+    if (u === a) return true;
+    // 允许把多个可接受答案用 / 或 或 分隔后比对
+    var alts = String(ans).split(/[\/｜|]|或/).map(norm).filter(Boolean);
+    for (var i = 0; i < alts.length; i++) if (u === alts[i]) return true;
+    // 宽松：包含关系（较短一方长度 >= 2 才算）
+    if (u.length >= 2 && a.length >= 2) {
+      if (u.indexOf(a) >= 0 || a.indexOf(u) >= 0) return true;
+      // 去掉"层""协议""的"等结尾后比对
+      var strip = function (x) { return x.replace(/[层协议技术方法来的了]/g, ''); };
+      if (strip(u) === strip(a) && strip(u).length >= 1) return true;
+    }
+    return false;
+  }
+
+  function finishSession(p) {
+    var n = p.items.length;
+    var acc = Math.round(p.right * 100 / n);
+    setTop('本轮完成', '');
+    var h = '';
+    h += '<div class="card" style="text-align:center;padding:26px 18px">';
+    h += '<div style="font-size:44px;line-height:1">' + (acc >= 80 ? '🎉' : acc >= 60 ? '👍' : '💪') + '</div>';
+    h += '<div style="font-size:22px;font-weight:700;margin-top:10px">' + p.right + ' / ' + n + ' 答对</div>';
+    h += '<div class="muted mt8">正确率 ' + acc + '%</div>';
+    h += '<div class="mt16">';
+    h += '<button class="btn primary block" id="again">再来一轮</button>';
+    h += '<button class="btn plain block mt8" id="toback">回到刷题首页</button>';
+    h += '</div></div>';
+
+    var wrong = p.items.filter(function (q) {
+      var pr = S.qp(q.id);
+      return pr && pr.w > 0 && pr.r === 0;
+    });
+    if (wrong.length) {
+      h += '<div class="sec-title"><span>本轮需要重点看的（' + wrong.length + '）</span></div>';
+      h += '<div class="list">';
+      wrong.forEach(function (q) {
+        h += '<div class="li" data-id="' + q.id + '">' +
+          '<div class="ic">' + (TYPE[q.type] || '').slice(0, 1) + '</div>' +
+          '<div class="grow"><div class="sm ellipsis">' + esc(q.stem) + '</div>' +
+          '<div class="tiny dim mt8">正确答案：' + esc((q.answer || []).join(' / ')) + '</div></div>' +
+          '<div class="arrow">' + chev() + '</div></div>';
+      });
+      h += '</div>';
+    }
+    view.innerHTML = h;
+    $('#again').onclick = function () { startQuiz(quizPick); };
+    $('#toback').onclick = function () { stack = [{ tab: 'quiz', name: 'quiz', params: {} }]; render(); };
+    S.checkIn();
+  }
+
+  function chev() {
+    return '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>';
+  }
+
+  /* ---------------- 大题 ---------------- */
+  VIEWS.bigList = function () {
+    var deep = DB.bank.filter(function (q) { return q.mode === 'deep'; });
+    var byCh = {};
+    deep.forEach(function (q) { (byCh[q.chapter] = byCh[q.chapter] || []).push(q); });
+
+    var h = '<div class="card flat mb12"><div class="tiny muted">大题先自己写，再点开答案对照。标记「已掌握」的会记进进度。</div></div>';
+    Object.keys(byCh).sort(function (a, b) { return a - b; }).forEach(function (ch) {
+      var list = byCh[ch];
+      var done = list.filter(function (q) { var p = S.qp(q.id); return p && p.r > 0; }).length;
+      h += '<div class="sec-title"><span>第' + ch + '章 ' + CH[ch].name + '</span><span class="dim tiny">' + done + '/' + list.length + '</span></div>';
+      h += '<div class="list">';
+      list.forEach(function (q) {
+        var p = S.qp(q.id);
+        var st = p ? (p.r > 0 ? '<span class="pill ok">已掌握</span>' : '<span class="pill warn">待加强</span>') : '<span class="pill gray">未做</span>';
+        h += '<div class="li" data-id="' + q.id + '">' +
+          '<div class="ic">' + (TYPE[q.type] || '').slice(0, 1) + '</div>' +
+          '<div class="grow"><div class="sm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' +
+          esc(q.stem) + '</div>' +
+          '<div class="row mt8" style="gap:6px">' + st +
+          '<span class="pill gray">' + (TYPE[q.type] || '') + '</span></div></div>' +
+          '<div class="arrow">' + chev() + '</div></div>';
+      });
+      h += '</div>';
+    });
+    view.innerHTML = h;
+
+    Array.prototype.forEach.call(view.querySelectorAll('.li[data-id]'), function (el) {
+      el.onclick = function () { go('quiz', 'bigDetail', { id: el.dataset.id }, '大题'); };
+    });
+  };
+
+  VIEWS.bigDetail = function (p) {
+    var q = BY_ID[p.id];
+    if (!q) return;
+    var ans = (q.answer || []).join('\n');
+    var h = '';
+    h += '<div class="qmeta mb8">';
+    h += '<span class="pill">' + (TYPE[q.type] || '') + '</span>';
+    h += '<span class="pill gray">第' + q.chapter + '章 ' + CH[q.chapter].name + '</span>';
+    if (q.difficulty) h += '<span class="pill gray">' + esc(q.difficulty) + '</span>';
+    h += '</div>';
+
+    h += '<div class="card">';
+    h += '<div class="qq">' + esc(q.stem) + '</div>';
+    if (q.knowledge) h += '<div class="dim tiny mt12">考点：' + esc(q.knowledge) + '</div>';
+    h += '</div>';
+
+    h += '<div class="answerbox hidden" id="ansbox"><div class="eh b tiny" style="color:var(--ok);margin-bottom:6px">参考答案</div>' + esc(ans) + '</div>';
+
+    h += '<div class="markrow" id="markrow">';
+    h += '<button class="btn primary" id="show-ans">看答案</button>';
+    h += '</div>';
+    h += '<div class="card flat mt12"><div class="tiny muted">建议：先在纸上写完整步骤，再对照答案。算错了就再来一遍，比只看答案有效得多。</div></div>';
+
+    view.innerHTML = h;
+
+    $('#show-ans').onclick = function () {
+      $('#ansbox').classList.remove('hidden');
+      $('#markrow').innerHTML =
+        '<button class="btn ghost" id="m-ok">✅ 已掌握</button>' +
+        '<button class="btn danger" id="m-no">❌ 还要再看</button>';
+      $('#m-ok').onclick = function () {
+        S.recordAnswer(q.id, true); toast('已记录：掌握'); back();
+      };
+      $('#m-no').onclick = function () {
+        S.recordAnswer(q.id, false); toast('已记录：需加强'); back();
+      };
+    };
+  };
+
+  /* =========================================================
+   *  思维导图
+   * ======================================================= */
+  VIEWS.mind = function () {
+    var chs = DB.mind.chapters || [];
+    if (!chs.length) {
+      view.innerHTML = '<div class="empty"><div class="e1">🧠</div>导图数据还没准备好<br><span class="tiny">请确认 data/mindmap.json 已上传</span></div>';
+      return;
+    }
+    var h = '';
+    h += '<div class="card flat mb12"><div class="tiny muted">大导图用来「复习完自查」：先看主干，回忆细节，想不起来再展开。小导图用来一轮复习唤醒记忆。</div></div>';
+
+    chs.forEach(function (c) {
+      var smalls = c.small || [];
+      var seen = smalls.filter(function (s) { return S.mindSeen(s.id); }).length;
+      h += '<div class="sec-title"><span>第' + c.no + '章 ' + esc(c.title) + '</span><span class="dim tiny">' + seen + '/' + smalls.length + '</span></div>';
+      h += '<div class="list">';
+      h += '<div class="li" data-big="' + esc(c.id) + '">' +
+        '<div class="ic" style="background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff">大</div>' +
+        '<div class="grow"><div class="b sm">' + esc(c.subtitle || c.title) + ' · 大导图</div>' +
+        '<div class="tiny dim mt8">主干自查，共 ' + ((c.big && c.big.c) || []).length + ' 个分支</div></div>' +
+        '<div class="arrow">' + chev() + '</div></div>';
+      smalls.forEach(function (s, si) {
+        var seen = S.mindSeen(s.id);
+        h += '<div class="li" data-small="' + esc(s.id) + '" data-ch="' + c.id + '">' +
+          '<div class="ic" style="' + (seen ? 'background:var(--ok-soft);color:var(--ok)' : '') + '">' +
+          (seen ? '✓' : (si + 1)) + '</div>' +
+          '<div class="grow"><div class="sm">' + esc(s.title) + '</div>' +
+          '<div class="tiny dim mt8">' + ((s.c || []).length) + ' 个分支' +
+          (seen ? ' · 已看过' : '') + '</div></div>' +
+          '<div class="arrow">' + chev() + '</div></div>';
+      });
+      h += '</div>';
+    });
+    view.innerHTML = h;
+
+    Array.prototype.forEach.call(view.querySelectorAll('[data-big]'), function (el) {
+      el.onclick = function () { go('mind', 'mindTree', { ch: el.dataset.big, kind: 'big' }, '大导图'); };
+    });
+    Array.prototype.forEach.call(view.querySelectorAll('[data-small]'), function (el) {
+      el.onclick = function () { go('mind', 'mindTree', { ch: el.dataset.ch, id: el.dataset.small, kind: 'small' }, '导图'); };
+    });
+  };
+
+  VIEWS.mindTree = function (p) {
+    var c = (DB.mind.chapters || []).filter(function (x) { return x.id === p.ch; })[0];
+    if (!c) return;
+    var node, title;
+    if (p.kind === 'big') {
+      node = c.big;
+      title = (c.subtitle || c.title) + ' · 大导图';
+    } else {
+      node = (c.small || []).filter(function (s) { return s.id === p.id; })[0];
+      if (!node) return;
+      title = node.title;
+      S.markMind(node.id);
+    }
+    setTop(title, p.kind === 'big' ? '先回忆，再展开' : '第' + c.no + '章 ' + c.title);
+
+    var h = '';
+    h += '<div class="row mb12" style="gap:8px">';
+    h += '<button class="btn sm" id="exp-all">全部展开</button>';
+    h += '<button class="btn sm" id="col-all">只看主干</button>';
+    h += '</div>';
+    h += '<div class="mm">';
+    h += mmNode(node, 0, p.kind === 'big' ? 0 : 1);
+    h += '</div>';
+    h += '<div class="card flat mt12"><div class="tiny muted">点任意一行可以展开 / 收起。大导图默认只显示主干，用来检验自己能不能把细节说出来。</div></div>';
+    view.innerHTML = h;
+
+    bindMM(view);
+    $('#exp-all').onclick = function () {
+      Array.prototype.forEach.call(view.querySelectorAll('.mmkids'), function (k) { k.classList.add('open'); });
+      Array.prototype.forEach.call(view.querySelectorAll('.mmcaret'), function (k) { k.classList.add('open'); });
+    };
+    $('#col-all').onclick = function () {
+      Array.prototype.forEach.call(view.querySelectorAll('.mmkids'), function (k) {
+        var host = k.parentElement;
+        k.classList.toggle('open', (+host.dataset.d) < 1);
+      });
+      Array.prototype.forEach.call(view.querySelectorAll('.mmcaret'), function (k) {
+        var host = k.closest('.mmnode');
+        k.classList.toggle('open', host && (+host.dataset.d) < 1);
+      });
+    };
+  };
+
+  function mmNode(n, depth, openDepth) {
+    var kids = n.c || [];
+    var isLeaf = !kids.length;
+    var open = depth < openDepth;
+    var lvl = 'd' + Math.min(depth, 3);
+    var h = '<div class="mmnode ' + lvl + '" data-d="' + depth + '">';
+    h += '<div class="mmrow">';
+    h += '<span class="mmcaret' + (isLeaf ? ' leaf' : (open ? ' open' : '')) + '">' + chev() + '</span>';
+    h += '<span class="mmtxt">' + esc(n.t) + '</span>';
+    h += '</div>';
+    if (!isLeaf) {
+      h += '<div class="mmkids' + (open ? ' open' : '') + '">';
+      kids.forEach(function (k) { h += mmNode(k, depth + 1, openDepth); });
+      h += '</div>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  function bindMM(root) {
+    Array.prototype.forEach.call(root.querySelectorAll('.mmrow'), function (row) {
+      row.onclick = function () {
+        var node = row.parentElement;
+        var kids = node.querySelector(':scope > .mmkids');
+        if (!kids) return;
+        var caret = row.querySelector('.mmcaret');
+        var nowOpen = !kids.classList.contains('open');
+        kids.classList.toggle('open', nowOpen);
+        caret.classList.toggle('open', nowOpen);
+      };
+    });
+  }
+
+  /* =========================================================
+   *  背书
+   * ======================================================= */
+  var recMode = { chapter: 0, kind: 'all' };
+
+  VIEWS.recite = function () {
+    var sum = S.summary();
+    var cards = DB.cards || [];
+    if (!cards.length) {
+      view.innerHTML = '<div class="empty"><div class="e1">📖</div>背诵卡片还没准备好<br><span class="tiny">请确认 data/cards.json 已上传</span></div>';
+      return;
+    }
+    var unknown = cards.filter(function (c) {
+      var p = S.cp(c.id);
+      return p && (p.u || 0) >= (p.k || 0) && (p.u || 0) > 0;
+    }).length;
+
+    var h = '';
+    h += '<div class="grid3 mb12">';
+    h += '<div class="stat g"><b>' + (sum.todayCards || 0) + '</b><span>今日背卡</span></div>';
+    h += '<div class="stat b"><b>' + cards.length + '</b><span>卡片总数</span></div>';
+    h += '<div class="stat o"><b>' + unknown + '</b><span>还没记住</span></div>';
+    h += '</div>';
+
+    h += '<div class="seg mb12" id="kind">' +
+      '<button class="on" data-k="all">全部随机</button>' +
+      '<button data-k="unknown">只过没记住</button>' +
+      '<button data-k="new">只背新卡</button></div>';
+
+    h += '<div class="sec-title"><span>范围</span></div>';
+    h += '<div class="chips" id="rchips">';
+    h += '<button class="chip on" data-ch="0">全部</button>';
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(function (ch) {
+      var n = cards.filter(function (c) { return c.ch === ch; }).length;
+      if (n) h += '<button class="chip" data-ch="' + ch + '">' + CH[ch].short + ' ' + n + '</button>';
+    });
+    h += '</div>';
+
+    h += '<button class="btn primary block mt12" id="start-recite">开始背（10 张）</button>';
+
+    // 背诵进度
+    var seen = cards.filter(function (c) { return S.cp(c.id); }).length;
+    var knowN = cards.filter(function (c) {
+      var p = S.cp(c.id); return p && (p.k || 0) >= (p.u || 0);
+    }).length;
+    var pct = Math.round(seen * 100 / cards.length);
+    h += '<div class="card mt12">';
+    h += '<div class="row between tiny mb8"><span class="b">背诵进度</span>' +
+      '<span class="dim">已背 ' + seen + ' / ' + cards.length + '</span></div>';
+    h += '<div class="bar"><i style="width:' + pct + '%"></i></div>';
+    h += '<div class="row mt12" style="gap:8px">';
+    h += '<span class="pill ok">记住了 ' + knowN + '</span>';
+    h += '<span class="pill bad">还没记住 ' + (seen - knowN) + '</span>';
+    h += '<span class="pill gray">未背 ' + (cards.length - seen) + '</span>';
+    h += '</div></div>';
+
+    h += '<div class="card flat mt12"><div class="tiny muted">卡片正面是问题，点一下翻到背面看答案，然后选「记住了」或「没记住」。选「只过没记住」可以专门刷这些卡。</div></div>';
+
+    view.innerHTML = h;
+    Array.prototype.forEach.call(view.querySelectorAll('#kind button'), function (b) {
+      b.onclick = function () {
+        Array.prototype.forEach.call(view.querySelectorAll('#kind button'), function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); recMode.kind = b.dataset.k;
+      };
+    });
+    Array.prototype.forEach.call(view.querySelectorAll('#rchips .chip'), function (b) {
+      b.onclick = function () {
+        Array.prototype.forEach.call(view.querySelectorAll('#rchips .chip'), function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); recMode.chapter = +b.dataset.ch;
+      };
+    });
+    $('#start-recite').onclick = function () { startRecite(); };
+  };
+
+  function startRecite() {
+    var pool = (DB.cards || []).slice();
+    if (recMode.chapter) pool = pool.filter(function (c) { return c.ch === recMode.chapter; });
+    var items = SRS.pickCards(pool, 10, recMode.kind);
+    if (!items.length) {
+      toast(recMode.kind === 'unknown' ? '暂时没有「没记住」的卡，很棒！' : '没有符合条件的卡片');
+      return;
+    }
+    go('recite', 'reciteSession', { items: items, i: 0, know: 0, unk: 0 }, '背书');
+  }
+
+  VIEWS.reciteSession = function (p) {
+    var c = p.items[p.i];
+    if (!c) return;
+    setTop('背书', (p.i + 1) + ' / ' + p.items.length);
+    var flipped = false;
+
+    var h = '';
+    h += '<div class="quizbar"><span>第 ' + (p.i + 1) + ' 张</span>' +
+      '<div class="bar grow" style="height:5px"><i style="width:' + (p.i * 100 / p.items.length) + '%"></i></div>' +
+      '<span class="pill gray">第' + c.ch + '章</span></div>';
+
+    h += '<div class="flip" id="flip"><div class="flip-inner">';
+    h += '<div class="flip-face flip-front">';
+    h += '<div class="flip-tag"><span class="pill">' + esc(c.tag || '必背') + '</span></div>';
+    h += '<div class="fq">' + esc(c.q) + '</div>';
+    if (c.topic) h += '<div class="flip-hint">' + esc(c.topic) + ' · 点一下看答案</div>';
+    else h += '<div class="flip-hint">点一下看答案</div>';
+    h += '</div>';
+    h += '<div class="flip-face flip-back">';
+    h += '<div class="fa">' + esc(c.a) + '</div>';
+    if (c.tip) h += '<div class="tiny mt12" style="opacity:.86">💡 ' + esc(c.tip) + '</div>';
+    h += '<div class="flip-hint">再点一下翻回去</div>';
+    h += '</div>';
+    h += '</div></div>';
+
+    h += '<div id="cmark"></div>';
+    view.innerHTML = h;
+
+    $('#flip').onclick = function () {
+      flipped = !flipped;
+      $('#flip').classList.toggle('flipped', flipped);
+      if (flipped && !$('#cmark').children.length) showCardMark();
+    };
+
+    function showCardMark() {
+      $('#cmark').innerHTML =
+        '<div class="markrow">' +
+        '<button class="btn danger" id="c-no">😵 没记住</button>' +
+        '<button class="btn primary" id="c-yes">😎 记住了</button>' +
+        '</div>' +
+        '<button class="btn plain block mt8" id="c-skip">跳过这张</button>';
+      $('#c-yes').onclick = function () { mark(true); };
+      $('#c-no').onclick = function () { mark(false); };
+      $('#c-skip').onclick = function () { next(); };
+    }
+
+    function mark(know) {
+      S.recordCard(c.id, know);
+      if (know) p.know++; else p.unk++;
+      next();
+    }
+
+    function next() {
+      p.i++;
+      if (p.i >= p.items.length) { doneRecite(p); return; }
+      VIEWS.reciteSession(p);
+    }
+  };
+
+  function doneRecite(p) {
+    setTop('本轮完成', '');
+    var n = p.items.length;
+    var h = '';
+    h += '<div class="card" style="text-align:center;padding:26px 18px">';
+    h += '<div style="font-size:44px">' + (p.unk === 0 ? '🎉' : '📚') + '</div>';
+    h += '<div style="font-size:21px;font-weight:700;margin-top:10px">记了 ' + n + ' 张</div>';
+    h += '<div class="muted mt8">记住 ' + p.know + ' · 没记住 ' + p.unk + '</div>';
+    h += '<div class="mt16">';
+    h += '<button class="btn primary block" id="r-again">再背一组</button>';
+    if (p.unk > 0) h += '<button class="btn ghost block mt8" id="r-unk">只过刚才没记住的</button>';
+    h += '<button class="btn plain block mt8" id="r-back">回到背书首页</button>';
+    h += '</div></div>';
+    view.innerHTML = h;
+    $('#r-again').onclick = function () { startRecite(); };
+    $('#r-back').onclick = function () { stack = [{ tab: 'recite', name: 'recite', params: {} }]; render(); };
+    var ru = $('#r-unk');
+    if (ru) ru.onclick = function () {
+      recMode.kind = 'unknown';
+      startRecite();
+    };
+    S.checkIn();
+  }
+
+  /* =========================================================
+   *  待办 & 备忘录
+   * ======================================================= */
+  var todoTab = 'todo';
+
+  VIEWS.todo = function () {
+    var d = S.data;
+    var h = '';
+    h += '<div class="seg mb12" id="ttab">' +
+      '<button class="' + (todoTab === 'todo' ? 'on' : '') + '" data-t="todo">待办</button>' +
+      '<button class="' + (todoTab === 'note' ? 'on' : '') + '" data-t="note">备忘录</button></div>';
+
+    if (todoTab === 'todo') {
+      h += '<div class="row mb12" style="gap:8px">';
+      h += '<input class="field grow" id="newtodo" placeholder="加一条今天要做的事…" autocomplete="off">';
+      h += '<button class="btn primary" id="addtodo" style="flex:0 0 auto">加</button>';
+      h += '</div>';
+
+      var open = d.todos.filter(function (t) { return !t.done; });
+      var done = d.todos.filter(function (t) { return t.done; });
+
+      h += '<div class="sec-title"><span>未完成 ' + open.length + '</span></div>';
+      if (!open.length) {
+        h += '<div class="card flat"><div class="tiny muted" style="text-align:center;padding:10px">还没有待办。加一条：今天背 20 张卡 📖</div></div>';
+      } else {
+        h += '<div class="card" style="padding:0">';
+        open.forEach(function (t) { h += todoRow(t); });
+        h += '</div>';
+      }
+
+      if (done.length) {
+        h += '<div class="sec-title"><span>已完成 ' + done.length + '</span><button class="btn sm plain" id="clrdone">清除</button></div>';
+        h += '<div class="card" style="padding:0;opacity:.72">';
+        done.slice(0, 20).forEach(function (t) { h += todoRow(t); });
+        h += '</div>';
+      }
+      h += '<div class="card flat mt12"><div class="tiny muted">小提示：把「复习」拆成具体小事（比如「看完第4章导图」「做 10 道子网划分」）更容易完成。</div></div>';
+    } else {
+      h += '<div class="row mb12" style="gap:8px">';
+      h += '<input class="field grow" id="newnote" placeholder="记点什么…（易错点、疑问）" autocomplete="off">';
+      h += '<button class="btn primary" id="addnote" style="flex:0 0 auto">记</button>';
+      h += '</div>';
+      if (!d.notes.length) {
+        h += '<div class="card flat"><div class="tiny muted" style="text-align:center;padding:10px">还没有记录。可以把不懂的点记在这里，下次问老师。</div></div>';
+      } else {
+        h += '<div class="list">';
+        d.notes.forEach(function (n) {
+          h += '<div class="li" data-nid="' + n.id + '">' +
+            '<div class="ic">📌</div>' +
+            '<div class="grow"><div class="sm" style="white-space:pre-wrap;word-break:break-word">' + esc(n.text) + '</div>' +
+            '<div class="tiny dim mt8">' + fmtTime(n.updated) + '</div></div>' +
+            '<button class="del" data-del-note="' + n.id + '">' + xIcon() + '</button></div>';
+        });
+        h += '</div>';
+      }
+    }
+
+    view.innerHTML = h;
+
+    Array.prototype.forEach.call(view.querySelectorAll('#ttab button'), function (b) {
+      b.onclick = function () { todoTab = b.dataset.t; VIEWS.todo(); };
+    });
+
+    if (todoTab === 'todo') {
+      var add = function () {
+        var el = $('#newtodo');
+        var v = el.value.trim();
+        if (!v) return;
+        S.addTodo(v);
+        el.value = '';
+        VIEWS.todo();
+      };
+      $('#addtodo').onclick = add;
+      $('#newtodo').onkeydown = function (e) { if (e.key === 'Enter') add(); };
+      var cd = $('#clrdone');
+      if (cd) cd.onclick = function () {
+        S.data.todos = S.data.todos.filter(function (t) { return !t.done; });
+        S.save(true); VIEWS.todo();
+      };
+    } else {
+      var addn = function () {
+        var el = $('#newnote');
+        var v = el.value.trim();
+        if (!v) return;
+        S.addNote(v); el.value = ''; VIEWS.todo();
+      };
+      $('#addnote').onclick = addn;
+      $('#newnote').onkeydown = function (e) { if (e.key === 'Enter') addn(); };
+      Array.prototype.forEach.call(view.querySelectorAll('[data-del-note]'), function (b) {
+        b.onclick = function (e) {
+          e.stopPropagation();
+          S.delNote(b.dataset.delNote); VIEWS.todo();
+        };
+      });
+    }
+
+    Array.prototype.forEach.call(view.querySelectorAll('.todo[data-tid]'), function (el) {
+      el.querySelector('.ck').onclick = function (e) {
+        e.stopPropagation();
+        S.toggleTodo(el.dataset.tid); VIEWS.todo();
+      };
+      var del = el.querySelector('[data-del-todo]');
+      if (del) del.onclick = function (e) {
+        e.stopPropagation();
+        S.delTodo(el.dataset.tid); VIEWS.todo();
+      };
+    });
+  };
+
+  function todoRow(t) {
+    var overdue = t.due && !t.done && t.due < S.todayKey();
+    return '<div class="todo' + (t.done ? ' done' : '') + '" data-tid="' + t.id + '">' +
+      '<div class="ck">✓</div>' +
+      '<div class="grow"><div class="ttext">' + esc(t.text) + '</div>' +
+      (t.due ? '<div class="tmeta"' + (overdue ? ' style="color:var(--bad)"' : '') + '>' + esc(t.due) + (overdue ? ' · 已过期' : '') + '</div>' : '') +
+      '</div>' +
+      '<button class="del" data-del-todo="' + t.id + '">' + xIcon() + '</button></div>';
+  }
+
+  function xIcon() { return '<svg viewBox="0 0 24 24" style="width:17px;height:17px"><path d="M6 6l12 12M18 6L6 18"/></svg>'; }
+
+  function fmtTime(ts) {
+    var d = new Date(ts);
+    var now = new Date();
+    var same = d.toDateString() === now.toDateString();
+    if (same) return '今天 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  /* =========================================================
+   *  我的
+   * ======================================================= */
+  VIEWS.me = function () {
+    var d = S.data;
+    var sum = S.summary();
+    var cloudOn = window.Cloud && Cloud.isEnabled();
+    var signed = cloudOn && Cloud.isSignedIn();
+
+    var h = '';
+    h += '<div class="card" style="display:flex;align-items:center;gap:14px">';
+    h += '<div style="width:54px;height:54px;border-radius:17px;background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff;display:grid;place-items:center;font-size:21px;font-weight:700;flex:0 0 auto">' +
+      esc((d.profile.name || '同').slice(0, 1)) + '</div>';
+    h += '<div class="grow"><div class="b" style="font-size:17px">' + (d.profile.name ? esc(d.profile.name) : '还没设置昵称') + '</div>';
+    h += '<div class="tiny dim">' + (d.profile.sid ? '学号 ' + esc(d.profile.sid) : '点「设置」填上名字和学号') + '</div></div>';
+    h += '<button class="btn sm" id="edit-profile">设置</button>';
+    h += '</div>';
+
+    h += '<div class="sec-title"><span>学习数据</span></div>';
+    h += '<div class="grid3" style="gap:9px">';
+    h += '<div class="stat b"><b>' + sum.totalDays + '</b><span>打卡天数</span></div>';
+    h += '<div class="stat g"><b>' + sum.totalAnswered + '</b><span>累计答题</span></div>';
+    h += '<div class="stat o"><b>' + sum.accuracy + '%</b><span>正确率</span></div>';
+    h += '</div>';
+    h += '<div class="grid3 mt8" style="gap:9px">';
+    h += '<div class="stat"><b style="font-size:19px">' + sum.seenQuestions + '</b><span>练过的题</span></div>';
+    h += '<div class="stat"><b style="font-size:19px">' + sum.cardsKnow + '</b><span>记住的卡</span></div>';
+    h += '<div class="stat"><b style="font-size:19px">' + sum.mindSeen + '</b><span>看过的导图</span></div>';
+    h += '</div>';
+
+    h += '<div class="sec-title"><span>各章掌握度</span></div>';
+    h += '<div class="card" style="padding:14px 16px">';
+    [1, 2, 3, 4, 5, 6, 7].forEach(function (ch) {
+      if (!CH[ch]) return;
+      var n = DB.bank.filter(function (q) { return q.chapter === ch && q.mode === 'quick'; }).length;
+      if (!n) return;
+      var pct = SRS.chapterMastery(DB.bank, ch);
+      h += '<div style="margin-bottom:11px">' +
+        '<div class="row between tiny" style="margin-bottom:5px"><span class="b">第' + ch + '章 ' + CH[ch].name + '</span>' +
+        '<span class="dim">' + pct + '%</span></div>' +
+        '<div class="bar ' + (pct >= 70 ? 'ok' : pct >= 35 ? '' : 'warn') + '"><i style="width:' + pct + '%"></i></div></div>';
+    });
+    h += '</div>';
+
+    h += '<div class="sec-title"><span>设置</span></div>';
+    h += '<div class="list">';
+    if (cloudOn) {
+      h += li('☁️', signed ? '已登录：' + esc(Cloud.mySid()) : '云端同步（未登录）',
+        signed ? '进度会上报给课代表' : '填上学号即可同步', 'cloud');
+    } else {
+      h += li('☁️', '云端同步', '未配置（当前纯本地保存）', 'cloud');
+    }
+    h += li('🎯', '学习目标与考试日期', '每日题量 / 倒计时', 'settings');
+    if (signed) h += li('🛡️', '管理后台', '看全班 40 人的进度', 'admin');
+    h += li('💾', '数据导出 / 导入', '换手机时用', 'databak');
+    h += '</div>';
+
+    h += '<div class="card flat mt12"><div class="tiny muted">当前数据保存在这台手机的浏览器里。清理浏览器数据会丢进度，考前别清。</div></div>';
+
+    view.innerHTML = h;
+
+    $('#edit-profile').onclick = editProfile;
+    Array.prototype.forEach.call(view.querySelectorAll('.li[data-go]'), function (el) {
+      el.onclick = function () {
+        var g = el.dataset.go;
+        if (g === 'cloud') go('me', 'cloud', {}, '云端同步');
+        else if (g === 'settings') go('me', 'settings', {}, '设置');
+        else if (g === 'admin') go('me', 'admin', {}, '管理后台');
+        else if (g === 'databak') dataBackup();
+      };
+    });
+  };
+
+  function li(icon, title, sub, goName) {
+    return '<div class="li" data-go="' + goName + '">' +
+      '<div class="ic">' + icon + '</div>' +
+      '<div class="grow"><div class="sm b">' + title + '</div>' +
+      '<div class="tiny dim mt8">' + sub + '</div></div>' +
+      '<div class="arrow">' + chev() + '</div></div>';
+  }
+
+  function editProfile() {
+    var d = S.data;
+    openSheet(
+      '<div class="label">昵称</div>' +
+      '<input class="field mb12" id="pf-name" value="' + esc(d.profile.name) + '" placeholder="你的名字">' +
+      '<div class="label">学号</div>' +
+      '<input class="field mb12" id="pf-sid" value="' + esc(d.profile.sid) + '" placeholder="例如 50220214001">' +
+      '<button class="btn primary block" id="pf-save">保存</button>'
+    );
+    $('#pf-save').onclick = function () {
+      d.profile.name = $('#pf-name').value.trim();
+      d.profile.sid = $('#pf-sid').value.trim();
+      if (!d.profile.joined) d.profile.joined = S.todayKey();
+      S.save(true);
+      closeSheet();
+      toast('已保存');
+      VIEWS.me();
+    };
+  }
+
+  VIEWS.settings = function () {
+    var d = S.data;
+    var h = '';
+    h += '<div class="card">';
+    h += '<div class="label">考试日期（首页倒计时）</div>';
+    h += '<input class="field mb12" type="date" id="st-exam" value="' + esc(d.examDate || CFG.examDate || '') + '">';
+    h += '<div class="label">每天刷题目标（道）</div>';
+    h += '<input class="field mb12" type="number" min="5" max="200" id="st-gq" value="' + (d.settings.dailyQuiz || 20) + '">';
+    h += '<div class="label">每天背卡目标（张）</div>';
+    h += '<input class="field mb12" type="number" min="5" max="200" id="st-gc" value="' + (d.settings.dailyCards || 15) + '">';
+    h += '<button class="btn primary block" id="st-save">保存</button>';
+    h += '</div>';
+    h += '<div class="card"><div class="b sm mb8">危险操作</div>' +
+      '<button class="btn danger block" id="st-reset">清空全部学习数据</button>' +
+      '<div class="tiny dim mt8">会删除打卡、刷题记录、待办。请谨慎。</div></div>';
+    view.innerHTML = h;
+    $('#st-save').onclick = function () {
+      d.examDate = $('#st-exam').value;
+      d.settings.dailyQuiz = +$('#st-gq').value || 20;
+      d.settings.dailyCards = +$('#st-gc').value || 15;
+      S.save(true); toast('已保存'); back();
+    };
+    $('#st-reset').onclick = function () {
+      openSheet('<div class="b mb12">确定清空所有学习数据？</div>' +
+        '<div class="tiny dim mb12">打卡、刷题记录、背书进度、待办都会删除，且无法恢复。</div>' +
+        '<button class="btn danger block" id="rs-yes">确定清空</button>' +
+        '<button class="btn plain block mt8" id="rs-no">取消</button>');
+      $('#rs-yes').onclick = function () { S.reset(); closeSheet(); toast('已清空'); switchTab('home'); };
+      $('#rs-no').onclick = closeSheet;
+    };
+  };
+
+  function dataBackup() {
+    openSheet(
+      '<div class="b mb12">数据备份</div>' +
+      '<div class="tiny dim mb12">换手机或想留个备份时用。复制下面这段文本保存好，之后粘贴回来即可恢复。</div>' +
+      '<textarea class="field" id="bk-txt" style="height:120px">' + esc(S.exportJSON()) + '</textarea>' +
+      '<button class="btn block mt12" id="bk-copy">复制</button>' +
+      '<div class="label mt16">恢复：把备份粘贴到这里</div>' +
+      '<textarea class="field" id="bk-in" style="height:80px" placeholder="粘贴备份文本"></textarea>' +
+      '<button class="btn primary block mt12" id="bk-restore">恢复数据</button>'
+    );
+    $('#bk-copy').onclick = function () {
+      var el = $('#bk-txt');
+      el.select();
+      try { document.execCommand('copy'); toast('已复制'); }
+      catch (e) {
+        if (navigator.clipboard) navigator.clipboard.writeText(el.value).then(function () { toast('已复制'); });
+      }
+    };
+    $('#bk-restore').onclick = function () {
+      var v = $('#bk-in').value.trim();
+      if (!v) { toast('先粘贴备份内容'); return; }
+      try {
+        S.importJSON(v);
+        closeSheet(); toast('已恢复'); switchTab('home');
+      } catch (e) { toast('备份内容格式不对'); }
+    };
+  }
+
+  /* ---------------- 云端登录 ---------------- */
+  VIEWS.cloud = function () {
+    var on = window.Cloud && Cloud.isEnabled();
+    var signed = on && Cloud.isSignedIn();
+    var h = '';
+
+    if (!on) {
+      h += '<div class="card"><div class="b mb8">云端还没配置</div>';
+      h += '<div class="tiny muted">当前 App 只是「纯本地」模式：进度存在你自己手机里，课代表看不到。</div>';
+      h += '<div class="tiny muted mt12">要让全班进度汇总起来，需要建一个免费的 Supabase 项目，然后把网址和密钥填进 <span class="mono">js/config.js</span>。具体步骤见群里的《上线部署教程》。</div>';
+      h += '</div>';
+      h += '<div class="card flat"><div class="tiny muted">现在也可以用「我的 → 数据导出」把进度发给课代表。</div></div>';
+      view.innerHTML = h;
+      return;
+    }
+
+    if (signed) {
+      h += '<div class="card">';
+      h += '<div class="b mb8">已登录</div>';
+      h += '<div class="row between tiny"><span class="dim">学号</span><span class="b">' + esc(Cloud.mySid()) + '</span></div>';
+      h += '<div class="row between tiny mt8"><span class="dim">上次同步</span><span>' +
+        (S.data.cloud.lastSync ? fmtTime(S.data.cloud.lastSync) : '从未') + '</span></div>';
+      h += '<button class="btn primary block mt16" id="cl-sync">立即同步</button>';
+      h += '<button class="btn plain block mt8" id="cl-out">退出登录</button>';
+      h += '</div>';
+      view.innerHTML = h;
+      $('#cl-sync').onclick = function () {
+        toast('同步中…');
+        Cloud.sync().then(function (ok) { toast(ok ? '同步成功' : '同步失败，检查网络'); VIEWS.cloud(); });
+      };
+      $('#cl-out').onclick = function () {
+        Cloud.signOut().then(function () { toast('已退出'); VIEWS.cloud(); });
+      };
+      return;
+    }
+
+    h += '<div class="card">';
+    h += '<div class="b mb8">用学号登录</div>';
+    h += '<div class="tiny dim mb12">第一次登录会自动注册。请牢记密码，忘记的话找课代表重置。</div>';
+    h += '<div class="label">学号</div>';
+    h += '<input class="field mb12" id="cl-sid" inputmode="numeric" placeholder="例如 50220214001" value="' + esc(S.data.profile.sid) + '">';
+    h += '<div class="label">密码（至少 6 位）</div>';
+    h += '<input class="field mb12" id="cl-pw" type="password" placeholder="自己定一个">';
+    h += '<button class="btn primary block" id="cl-in">登录 / 注册</button>';
+    h += '</div>';
+    view.innerHTML = h;
+    $('#cl-in').onclick = function () {
+      var sid = $('#cl-sid').value.trim();
+      var pw = $('#cl-pw').value;
+      if (!/^\d{6,20}$/.test(sid)) { toast('学号格式不对'); return; }
+      if (pw.length < 6) { toast('密码至少 6 位'); return; }
+      if (!S.data.profile.sid) { S.data.profile.sid = sid; S.save(true); }
+      toast('登录中…');
+      Cloud.signIn(sid, pw, S.data.profile.name || sid).catch(function (e) {
+        if (/invalid|credentials|not found|400/i.test(e.message || '')) {
+          return Cloud.signUp(sid, pw, S.data.profile.name || sid);
+        }
+        throw e;
+      }).then(function () {
+        toast('登录成功');
+        VIEWS.cloud();
+      }).catch(function (e) {
+        toast('失败：' + (e.message || '未知错误'));
+      });
+    };
+  };
+
+  /* =========================================================
+   *  管理端
+   * ======================================================= */
+  VIEWS.admin = function () {
+    if (!(window.Cloud && Cloud.isEnabled() && Cloud.isSignedIn())) {
+      view.innerHTML = '<div class="empty"><div class="e1">🛡️</div>需要先登录云端才能看班级数据</div>';
+      return;
+    }
+    view.innerHTML = '<div class="empty"><div class="boot-spin" style="border-color:var(--line);border-top-color:var(--brand);margin:0 auto"></div><div class="mt12">正在读取班级数据…</div></div>';
+
+    Cloud.fetchClass().then(function (r) {
+      renderAdmin(r.profiles, r.stats);
+    }).catch(function (e) {
+      view.innerHTML = '<div class="empty"><div class="e1">⚠️</div>读取失败：' + esc(e.message) +
+        '<br><span class="tiny">如果提示权限不足，说明当前账号不是管理员。请在建库时把自己设为管理员。</span></div>';
+    });
+  };
+
+  function renderAdmin(profiles, stats) {
+    var today = S.todayKey();
+    var byUser = {};
+    stats.forEach(function (s) {
+      var u = s.user_id;
+      if (!byUser[u]) byUser[u] = { days: [], latest: null, totalQ: 0, totalR: 0 };
+      byUser[u].days.push(s.day);
+      if (!byUser[u].latest || s.day > byUser[u].latest.day) byUser[u].latest = s;
+      byUser[u].totalQ += s.quiz || 0;
+      byUser[u].totalR += s.right || 0;
+    });
+
+    var rows = profiles.map(function (p) {
+      var b = byUser[p.id] || { days: [], latest: null, totalQ: 0, totalR: 0 };
+      var l = b.latest || {};
+      return {
+        sid: p.sid,
+        name: p.name || p.sid,
+        isAdmin: !!p.is_admin,
+        todayQuiz: (l.day === today ? l.quiz : 0) || 0,
+        totalQuiz: b.totalQ,
+        accuracy: b.totalQ ? Math.round(b.totalR * 100 / b.totalQ) : 0,
+        streak: l.streak || 0,
+        days: (b.latest && b.latest.days) || 0,
+        lastDay: l.day || '',
+        activeToday: l.day === today
+      };
+    }).sort(function (a, b) { return b.totalQuiz - a.totalQuiz; });
+
+    var activeToday = rows.filter(function (r) { return r.activeToday; }).length;
+    var checkedIn = rows.filter(function (r) { return r.activeToday && r.todayQuiz > 0; }).length;
+    var avgAcc = rows.filter(function (r) { return r.totalQuiz > 0; });
+    avgAcc = avgAcc.length ? Math.round(avgAcc.reduce(function (s, r) { return s + r.accuracy; }, 0) / avgAcc.length) : 0;
+
+    var h = '';
+    h += '<div class="grid3 mb12">';
+    h += '<div class="stat b"><b>' + rows.length + '</b><span>班级人数</span></div>';
+    h += '<div class="stat g"><b>' + activeToday + '</b><span>今日活跃</span></div>';
+    h += '<div class="stat o"><b>' + avgAcc + '%</b><span>平均正确率</span></div>';
+    h += '</div>';
+
+    h += '<div class="card flat mb12"><div class="row between tiny"><span class="dim">今日有刷题人数</span><b>' + checkedIn + ' / ' + rows.length + '</b></div>' +
+      '<div class="bar mt8"><i style="width:' + (rows.length ? checkedIn * 100 / rows.length : 0) + '%"></i></div></div>';
+
+    h += '<div class="sec-title"><span>同学名单</span><span class="dim tiny">按累计刷题排序</span></div>';
+    h += '<div class="list">';
+    h += '<div class="minirow" style="font-size:11.5px;color:var(--text-3);font-weight:600;background:var(--bg)">' +
+      '<span class="nm">同学</span><span class="vv" style="width:38px">今日</span>' +
+      '<span class="vv" style="width:44px">累计</span><span class="vv" style="width:40px">正确</span>' +
+      '<span class="vv" style="width:34px">连续</span></div>';
+    rows.forEach(function (r) {
+      h += '<div class="minirow">' +
+        '<span class="nm" title="' + esc(r.sid) + '">' + esc(r.name) + (r.isAdmin ? ' 🛡' : '') + '</span>' +
+        '<span class="vv">' + (r.activeToday ? r.todayQuiz : '—') + '</span>' +
+        '<span class="vv">' + r.totalQuiz + '</span>' +
+        '<span class="vv">' + (r.totalQuiz ? r.accuracy + '%' : '—') + '</span>' +
+        '<span class="vv">' + (r.streak || 0) + '</span>' +
+        '</div>';
+    });
+    h += '</div>';
+
+    h += '<div class="card flat mt12"><div class="tiny muted">' +
+      '数据由同学们的手机上报，仅在打开 App 时同步，因此会有延迟。没人上报的同学显示「—」。' +
+      '</div></div>';
+
+    view.innerHTML = h;
+  }
+
+  /* =========================================================
+   *  启动
+   * ======================================================= */
+  function loadJSON(url, fallback) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).catch(function () { return fallback; });
+  }
+
+  function boot() {
+    S.load();
+
+    Promise.all([
+      loadJSON('data/bank.json', []),
+      loadJSON('data/mindmap.json', { chapters: [] }),
+      loadJSON('data/cards.json', { cards: [] })
+    ]).then(function (r) {
+      DB.bank = Array.isArray(r[0]) ? r[0] : [];
+      DB.mind = r[1] || { chapters: [] };
+      DB.cards = (r[2] && r[2].cards) || [];
+      DB.bank.forEach(function (q) { BY_ID[q.id] = q; });
+
+      if (S.data.profile.name === '' && !S.data.profile.joined) {
+        S.data.profile.joined = S.todayKey();
+        S.save(true);
+      }
+
+      $('#boot').hidden = true;
+      $('#app').hidden = false;
+
+      /* 支持 index.html#quiz 这类直达链接（桌面快捷方式用） */
+      var qs = location.search || '';
+      var hash = (location.hash || '').replace('#', '');
+      var TABS = { home: 1, quiz: 1, mind: 1, recite: 1, todo: 1, me: 1 };
+      switchTab(TABS[hash] ? hash : 'home');
+
+      /* 事件绑定 */
+      btnBack.onclick = back;
+      Array.prototype.forEach.call(tabbar.children, function (b) {
+        b.onclick = function () { switchTab(b.dataset.tab); };
+      });
+      view.addEventListener('scroll', function () {
+        topbar.classList.toggle('scrolled', view.scrollTop > 6);
+      }, { passive: true });
+      $('#sheet').addEventListener('click', function (e) {
+        if (e.target.classList.contains('sheet-mask')) closeSheet();
+      });
+
+      /* 首次使用引导 */
+      if (!S.data.profile.name && qs.indexOf('setup=0') < 0) setTimeout(editProfile, 420);
+
+      /* 静默同步 */
+      if (window.Cloud && Cloud.isEnabled() && Cloud.isSignedIn()) {
+        setTimeout(function () { Cloud.sync(); }, 1200);
+      }
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(function () { });
+      }
+    });
+  }
+
+  /* 暴露给子视图使用 */
+  window.App = {
+    go: go, back: back, switchTab: switchTab, setTop: setTop,
+    rootTabOf: rootTabOf, openSheet: openSheet, closeSheet: closeSheet,
+    toast: toast, esc: esc, CH: CH, TYPE: TYPE, DB: DB, BY_ID: BY_ID
+  };
+
+  boot();
+})();
