@@ -245,7 +245,7 @@
     if (ci) ci.onclick = function () {
       if (S.checkIn()) {
         toast('打卡成功，已连续 ' + S.streak() + ' 天 🎉');
-        if (window.Cloud && Cloud.isSignedIn()) Cloud.sync();
+        if (window.Cloud && Cloud.isSignedIn()) { Cloud.sync(); Cloud.backupProgress(); }
         VIEWS.home();
       }
     };
@@ -501,7 +501,10 @@
         VIEWS.quizSession(p);
       };
       foot.appendChild(nb);
-      if (window.Cloud && Cloud.isSignedIn() && (p.i % 10 === 9)) Cloud.sync();
+      if (window.Cloud && Cloud.isSignedIn() && (p.i % 10 === 9)) {
+      Cloud.sync();
+      Cloud.backupProgress();
+    }
     }
 
     opts.forEach(function (b) {
@@ -1641,20 +1644,63 @@
     }
 
     if (signed) {
+      var bs = S.data.cloud.backupSize || 0;
       h += '<div class="card">';
       h += '<div class="b mb8">已登录</div>';
       h += '<div class="row between tiny"><span class="dim">学号</span><span class="b">' + esc(Cloud.mySid()) + '</span></div>';
       h += '<div class="row between tiny mt8"><span class="dim">上次同步</span><span>' +
         (S.data.cloud.lastSync ? fmtTime(S.data.cloud.lastSync) : '从未') + '</span></div>';
       h += '<button class="btn primary block mt16" id="cl-sync">立即同步</button>';
-      h += '<button class="btn ghost block mt8" id="cl-test">连接自检（推荐先点这个）</button>';
+      h += '<button class="btn ghost block mt8" id="cl-test">连接自检</button>';
       h += '<button class="btn plain block mt8" id="cl-out">退出登录</button>';
       h += '</div>';
+
+      h += '<div class="sec-title"><span>进度云端备份</span></div>';
+      h += '<div class="card">';
+      h += '<div class="row between tiny"><span class="dim">上次备份</span><span>' +
+        (S.data.cloud.lastBackup ? fmtTime(S.data.cloud.lastBackup) : '从未') + '</span></div>';
+      h += '<div class="row between tiny mt8"><span class="dim">备份大小</span><span>' +
+        (bs ? (bs / 1024).toFixed(1) + ' KB' : '—') + '</span></div>';
+      h += '<div class="row between tiny mt8"><span class="dim">自动备份</span><span class="b" style="color:var(--ok)">已开启</span></div>';
+      h += '<button class="btn primary block mt12" id="bk-up">立即备份到云端</button>';
+      h += '<button class="btn ghost block mt8" id="bk-down">从云端恢复</button>';
+      h += '</div>';
+      h += '<div class="card flat"><div class="tiny muted">换手机或重装 App 后，登录这个学号会自动从云端恢复全部进度，不用手动导出。</div></div>';
 
       view.innerHTML = h;
       $('#cl-sync').onclick = function () {
         toast('同步中…');
         Cloud.sync().then(function (ok) { toast(ok ? '同步成功' : '同步失败，检查网络'); VIEWS.cloud(); });
+      };
+      $('#bk-up').onclick = function () {
+        toast('备份中…');
+        Cloud.backupProgress(true).then(function (ok) {
+          toast(ok ? '已备份到云端' : '备份失败，检查网络或先跑建表 SQL');
+          if (ok) VIEWS.cloud();
+        });
+      };
+      $('#bk-down').onclick = function () {
+        openSheet('<div class="b mb12">从云端恢复？</div>' +
+          '<div class="tiny dim" style="line-height:1.6">会用云端的进度<strong>覆盖</strong>这台手机上的进度。' +
+          '如果这台手机上已经有新的刷题记录，会被覆盖掉。</div>' +
+          '<button class="btn danger block mt16" id="rs-yes">确认恢复</button>' +
+          '<button class="btn plain block mt8" id="rs-no">取消</button>');
+        $('#rs-yes').onclick = function () {
+          closeSheet();
+          toast('恢复中…');
+          Cloud.fetchBackup().then(function (row) {
+            if (!row) { openSheet('<div class="b mb12">云端没有备份</div><div class="tiny dim">先点「立即备份到云端」</div><button class="btn primary block mt16" id="e1">知道了</button>'); var b = document.getElementById('e1'); if (b) b.onclick = closeSheet; return; }
+            return Cloud.restoreProgress().then(function (r) {
+              if (r && r.ok) {
+                toast('已恢复 ' + r.questions + ' 道题的进度');
+                setTimeout(function () { switchTab('home'); }, 700);
+              } else {
+                toast('恢复失败');
+              }
+            });
+          });
+        };
+        $('#rs-no').onclick = closeSheet;
       };
       $('#cl-test').onclick = function () {
         openSheet('<div class="b mb12">连接自检中…</div><div class="tiny dim">正在逐项检查</div>');
@@ -1715,7 +1761,12 @@
         }
         throw e;
       }).then(function () {
-        toast('登录成功');
+        var auto = Cloud.lastAutoRestore && Cloud.lastAutoRestore();
+        if (auto && auto.restored && auto.info && auto.info.ok) {
+          toast('已从云端恢复 ' + auto.info.questions + ' 道题的进度');
+        } else {
+          toast('登录成功');
+        }
         VIEWS.cloud();
       }).catch(function (e) {
         var m = e.message || '未知错误';
@@ -1901,6 +1952,7 @@
       if (window.Cloud && Cloud.isEnabled() && Cloud.isSignedIn()) {
         setTimeout(function () {
           Cloud.sync();
+          Cloud.backupProgress();
           Cloud.refreshAdminFlag().then(function () {
             /* 身份变化后，如果正停在「我的」页面就重画一次 */
             var c = cur();

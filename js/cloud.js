@@ -146,9 +146,16 @@
       }).then(function () {
         return self.refreshAdminFlag().catch(function () { return false; });
       }).then(function () {
+        /* 换手机/重装后登录：本地是空的就自动从云端恢复 */
+        return self.autoSyncProgress().catch(function () { return {}; });
+      }).then(function (r) {
+        self._lastAutoSync = r || {};
         return self.sync().catch(function () { return false; });
       }).then(function () { return sess; });
     },
+
+    /* 登录时是否刚从云端恢复了数据（界面提示用） */
+    lastAutoRestore: function () { return this._lastAutoSync || null; },
 
     signOut: function () {
       saveSession(null);
@@ -261,6 +268,129 @@
         global.Store.data.cloud.isAdmin = v;
         global.Store.save(true);
         return v;
+      });
+    },
+
+    /* ================= 进度云端备份 ================= */
+
+    /* 打包要备份的内容（不含登录会话信息） */
+    backupPayload: function () {
+      var d = global.Store.data;
+      return {
+        v: 1,
+        profile: d.profile,
+        examDate: d.examDate,
+        settings: d.settings,
+        qprog: d.qprog,
+        cprog: d.cprog,
+        mmseen: d.mmseen,
+        checkins: d.checkins,
+        daily: d.daily,
+        todos: d.todos,
+        notes: d.notes
+      };
+    },
+
+    /* 本地是否已有学习痕迹 */
+    hasLocalProgress: function () {
+      var d = global.Store.data;
+      return !!(Object.keys(d.qprog || {}).length ||
+                Object.keys(d.cprog || {}).length ||
+                (d.checkins || []).length);
+    },
+
+    /* 上传进度到云端。force=false 时 5 分钟内不重复上传 */
+    backupProgress: function (force) {
+      var self = this;
+      if (!this.isEnabled() || !this.isSignedIn()) return Promise.resolve(false);
+      var c = global.Store.data.cloud;
+      if (!force && c.lastBackup && Date.now() - c.lastBackup < 5 * 60 * 1000) {
+        return Promise.resolve(true);
+      }
+      var payload = this.backupPayload();
+      var json;
+      try { json = JSON.stringify(payload); } catch (e) { return Promise.resolve(false); }
+      if (json.length > 700000) {
+        console.warn('进度过大（' + json.length + ' 字节），跳过云端备份');
+        return Promise.resolve(false);
+      }
+      return this._refreshIfNeeded().then(function (s) {
+        return req('/rest/v1/progress_backups?on_conflict=user_id', {
+          method: 'POST', token: s.access_token,
+          body: [{
+            user_id: s.uid, payload: payload, size: json.length,
+            updated_at: new Date().toISOString()
+          }],
+          prefer: 'resolution=merge-duplicates,return=minimal'
+        });
+      }).then(function () {
+        c.lastBackup = Date.now();
+        c.backupSize = json.length;
+        global.Store.save(true);
+        return true;
+      }).catch(function (e) {
+        console.warn('云端备份失败：' + e.message);
+        return false;
+      });
+    },
+
+    /* 读取云端备份（不改本地） */
+    fetchBackup: function () {
+      var self = this;
+      if (!this.isEnabled() || !this.isSignedIn()) return Promise.resolve(null);
+      return this._refreshIfNeeded().then(function (s) {
+        return req('/rest/v1/progress_backups?select=payload,size,updated_at&user_id=eq.' + s.uid,
+          { token: s.access_token });
+      }).then(function (rows) {
+        return (rows && rows.length) ? rows[0] : null;
+      }).catch(function (e) {
+        console.warn('读取云端备份失败：' + e.message);
+        return null;
+      });
+    },
+
+    /* 用云端覆盖本地 */
+    restoreProgress: function () {
+      return this.fetchBackup().then(function (row) {
+        if (!row || !row.payload) return { ok: false, why: 'cloud-empty' };
+        var p = row.payload;
+        var d = global.Store.data;
+        ['qprog', 'cprog', 'mmseen', 'checkins', 'daily', 'todos', 'notes'].forEach(function (k) {
+          if (p[k] !== undefined && p[k] !== null) d[k] = p[k];
+        });
+        if (p.settings) {
+          for (var sk in p.settings) {
+            if (Object.prototype.hasOwnProperty.call(p.settings, sk)) d.settings[sk] = p.settings[sk];
+          }
+        }
+        if (p.examDate) d.examDate = p.examDate;
+        if (p.profile && p.profile.name && !d.profile.name) d.profile.name = p.profile.name;
+        d.cloud.lastBackup = Date.parse(row.updated_at) || Date.now();
+        d.cloud.backupSize = row.size || 0;
+        global.Store.save(true);
+        return {
+          ok: true, at: row.updated_at, size: row.size || 0,
+          questions: Object.keys(d.qprog || {}).length
+        };
+      });
+    },
+
+    /* 登录 / 启动时调用：
+     *  - 本地空（新手机、重装）→ 先从云端恢复，再回传一次
+     *  - 本地有数据 → 只上传，绝不覆盖本地
+     */
+    autoSyncProgress: function () {
+      var self = this;
+      if (!this.isEnabled() || !this.isSignedIn()) return Promise.resolve({ restored: false });
+      if (!this.hasLocalProgress()) {
+        return this.restoreProgress().then(function (r) {
+          return self.backupProgress(true).then(function () {
+            return { restored: !!(r && r.ok), info: r };
+          });
+        });
+      }
+      return this.backupProgress().then(function (ok) {
+        return { restored: false, backedUp: ok };
       });
     },
 

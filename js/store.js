@@ -36,7 +36,7 @@
     daily: {},
     todos: [],
     notes: [],
-    cloud: { lastSync: 0, dirty: false, signedIn: false, sid: '' }
+    cloud: { lastSync: 0, dirty: false, signedIn: false, sid: '', lastBackup: 0, backupSize: 0 }
   };
 
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
