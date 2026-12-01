@@ -194,7 +194,7 @@
     }
 
     // 今日任务
-    h += '<div class="sec-title"><span>今日任务</span><span class="dim tiny">目标可改</span></div>';
+    h += '<div class="sec-title"><span>今日任务</span><button class="goallink" id="goal-edit">目标可改 ›</button></div>';
     h += taskRow('刷碎片题 ' + (sum.todayQuiz || 0) + '/' + gq, quizPct >= 100, quizPct, 'quiz');
     h += taskRow('背卡片 ' + (sum.todayCards || 0) + '/' + gc, cardPct >= 100, cardPct, 'recite');
     var mmToday = (S.day().mm || 0);
@@ -249,6 +249,9 @@
         VIEWS.home();
       }
     };
+
+    var ge = $('#goal-edit');
+    if (ge) ge.onclick = editGoals;
 
     Array.prototype.forEach.call(view.querySelectorAll('.quick button'), function (b) {
       b.onclick = function () {
@@ -1515,6 +1518,34 @@
       '<div class="arrow">' + chev() + '</div></div>';
   }
 
+  /* 每日目标设置（首页「目标可改」和设置页都用这个） */
+  function editGoals() {
+    var st = S.data.settings;
+    openSheet(
+      '<div class="b mb12">每日目标</div>' +
+      '<div class="label">每天刷碎片题（道）</div>' +
+      '<input class="field mb12" type="number" inputmode="numeric" min="1" max="500" id="gq" value="' + (st.dailyQuiz || 20) + '">' +
+      '<div class="label">每天背卡片（张）</div>' +
+      '<input class="field mb12" type="number" inputmode="numeric" min="1" max="500" id="gc" value="' + (st.dailyCards || 15) + '">' +
+      '<button class="btn primary block" id="g-save">保存</button>' +
+      '<div class="tiny dim mt12" style="line-height:1.6">目标只影响首页的任务进度提示，不限制你能刷多少题。</div>'
+    );
+    $('#g-save').onclick = function () {
+      var q = Math.round(+$('#gq').value);
+      var c = Math.round(+$('#gc').value);
+      if (!q || q < 1 || q > 500) { toast('刷题目标请填 1~500'); return; }
+      if (!c || c < 1 || c > 500) { toast('背卡目标请填 1~500'); return; }
+      st.dailyQuiz = q;
+      st.dailyCards = c;
+      S.save(true);
+      closeSheet();
+      toast('已设置为每天 ' + q + ' 题 / ' + c + ' 张');
+      var cu = cur();
+      if (cu && cu.tab === 'home' && stack.length === 1) VIEWS.home();
+      else if (cu && (cu.name === 'settings' || cu.tab === 'me')) VIEWS.settings();
+    };
+  }
+
   function editProfile() {
     var d = S.data;
     openSheet(
@@ -1542,9 +1573,9 @@
     h += '<div class="label">考试日期（首页倒计时）</div>';
     h += '<input class="field mb12" type="date" id="st-exam" value="' + esc(d.examDate || CFG.examDate || '') + '">';
     h += '<div class="label">每天刷题目标（道）</div>';
-    h += '<input class="field mb12" type="number" min="5" max="200" id="st-gq" value="' + (d.settings.dailyQuiz || 20) + '">';
+    h += '<input class="field mb12" type="number" min="1" max="500" id="st-gq" value="' + (d.settings.dailyQuiz || 20) + '">';
     h += '<div class="label">每天背卡目标（张）</div>';
-    h += '<input class="field mb12" type="number" min="5" max="200" id="st-gc" value="' + (d.settings.dailyCards || 15) + '">';
+    h += '<input class="field mb12" type="number" min="1" max="500" id="st-gc" value="' + (d.settings.dailyCards || 15) + '">';
     h += '<button class="btn primary block" id="st-save">保存</button>';
     h += '</div>';
 

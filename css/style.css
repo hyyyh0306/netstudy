@@ -1,4 +1,4 @@
-/* ============ 设计系统 ============ */
+﻿/* ============ 设计系统 ============ */
 :root{
   --brand:#4f6ef7;
   --brand-2:#7b5cf5;
@@ -516,3 +516,10 @@ textarea.field{height:auto;padding:12px 14px;line-height:1.55;resize:vertical;mi
   text-align:center;padding:44px 20px;color:var(--text-3);font-size:14px
 }
 .empty .e1{font-size:34px;margin-bottom:10px;opacity:.7}
+
+/* 首页「目标可改」按钮 */
+.goallink{
+  font-size:12px;color:var(--brand);font-weight:600;letter-spacing:.2px;
+  padding:2px 6px;border-radius:7px;background:var(--brand-soft)
+}
+.goallink:active{opacity:.7}
