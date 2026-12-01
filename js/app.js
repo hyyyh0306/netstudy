@@ -1099,12 +1099,24 @@
     var sum = S.summary();
     var cloudOn = window.Cloud && Cloud.isEnabled();
     var signed = cloudOn && Cloud.isSignedIn();
+    var isAdmin = d.cloud && d.cloud.isAdmin === true;
+
+    /* 已登录但还不知道是不是管理员 → 后台查一次，查完重渲染 */
+    if (signed && (d.cloud.isAdmin === undefined || d.cloud.isAdmin === null) && !VIEWS.me._probing) {
+      VIEWS.me._probing = true;
+      Cloud.refreshAdminFlag().then(function (v) {
+        VIEWS.me._probing = false;
+        if ((v === true) !== isAdmin && cur() && cur().tab === 'me' && stack.length === 1) VIEWS.me();
+      }).catch(function () { VIEWS.me._probing = false; });
+    }
 
     var h = '';
     h += '<div class="card" style="display:flex;align-items:center;gap:14px">';
     h += '<div style="width:54px;height:54px;border-radius:17px;background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff;display:grid;place-items:center;font-size:21px;font-weight:700;flex:0 0 auto">' +
       esc((d.profile.name || '同').slice(0, 1)) + '</div>';
-    h += '<div class="grow"><div class="b" style="font-size:17px">' + (d.profile.name ? esc(d.profile.name) : '还没设置昵称') + '</div>';
+    h += '<div class="grow"><div class="b" style="font-size:17px">' + (d.profile.name ? esc(d.profile.name) : '还没设置昵称');
+    if (isAdmin) h += ' <span class="pill ok" style="font-size:10.5px;vertical-align:2px">管理员</span>';
+    h += '</div>';
     h += '<div class="tiny dim">' + (d.profile.sid ? '学号 ' + esc(d.profile.sid) : '点「设置」填上名字和学号') + '</div></div>';
     h += '<button class="btn sm" id="edit-profile">设置</button>';
     h += '</div>';
@@ -1144,7 +1156,7 @@
       h += li('☁️', '云端同步', '未配置（当前纯本地保存）', 'cloud');
     }
     h += li('🎯', '学习目标与考试日期', '每日题量 / 倒计时', 'settings');
-    if (signed) h += li('🛡️', '管理后台', '看全班 40 人的进度', 'admin');
+    if (signed && isAdmin) h += li('🛡️', '管理后台', '看全班 40 人的进度', 'admin');
     h += li('💾', '数据导出 / 导入', '换手机时用', 'databak');
     h += '</div>';
 
@@ -1402,6 +1414,21 @@
       view.innerHTML = '<div class="empty"><div class="e1">🛡️</div>需要先登录云端才能看班级数据</div>';
       return;
     }
+    if (S.data.cloud.isAdmin !== true) {
+      view.innerHTML = '<div class="empty"><div class="e1">🔒</div>你的账号不是管理员' +
+        '<div class="tiny mt12" style="max-width:280px;margin:12px auto 0;line-height:1.6">' +
+        '只有被加进 admins 名单的账号才能看全班数据。<br>' +
+        '如果你是课代表，请按部署说明 2.7 用 SQL 把自己加进去。</div>' +
+        '<button class="btn ghost mt16" id="ad-recheck">重新检查身份</button></div>';
+      var b = $('#ad-recheck');
+      if (b) b.onclick = function () {
+        toast('检查中…');
+        Cloud.refreshAdminFlag().then(function (v) {
+          if (v) VIEWS.admin(); else toast('仍然不是管理员');
+        });
+      };
+      return;
+    }
     view.innerHTML = '<div class="empty"><div class="boot-spin" style="border-color:var(--line);border-top-color:var(--brand);margin:0 auto"></div><div class="mt12">正在读取班级数据…</div></div>';
 
     Cloud.fetchClass().then(function (r) {
@@ -1534,9 +1561,16 @@
       /* 首次使用引导 */
       if (!S.data.profile.name && qs.indexOf('setup=0') < 0) setTimeout(editProfile, 420);
 
-      /* 静默同步 */
+      /* 静默同步 + 刷新管理员身份 */
       if (window.Cloud && Cloud.isEnabled() && Cloud.isSignedIn()) {
-        setTimeout(function () { Cloud.sync(); }, 1200);
+        setTimeout(function () {
+          Cloud.sync();
+          Cloud.refreshAdminFlag().then(function () {
+            /* 身份变化后，如果正停在「我的」页面就重画一次 */
+            var c = cur();
+            if (c && c.tab === 'me' && stack.length === 1) VIEWS.me();
+          }).catch(function () { });
+        }, 1200);
       }
 
       if ('serviceWorker' in navigator) setupSW();

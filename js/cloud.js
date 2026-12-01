@@ -144,6 +144,8 @@
       return self._ensureProfile(sid, name).catch(function (e) {
         console.warn('建立档案失败（不影响本地使用）：', e.message);
       }).then(function () {
+        return self.refreshAdminFlag().catch(function () { return false; });
+      }).then(function () {
         return self.sync().catch(function () { return false; });
       }).then(function () { return sess; });
     },
@@ -245,6 +247,21 @@
           return !!(rows && rows.length);
         })
         .catch(function () { return false; });
+    },
+
+    /* 查一次管理员身份并缓存到本地，供界面决定是否显示「管理后台」入口 */
+    refreshAdminFlag: function () {
+      var self = this;
+      if (!this.isEnabled() || !this.isSignedIn()) {
+        global.Store.data.cloud.isAdmin = false;
+        global.Store.save(true);
+        return Promise.resolve(false);
+      }
+      return this.isAdmin().then(function (v) {
+        global.Store.data.cloud.isAdmin = v;
+        global.Store.save(true);
+        return v;
+      });
     },
 
     /* 管理端：读取全班数据（依赖数据库中的 admin 读权限规则） */
