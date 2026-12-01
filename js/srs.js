@@ -1,98 +1,98 @@
-/* 艾宾浩斯简化记忆算法（SM-2 变体，适配 15 天冲刺节奏）
-   评分：0=忘了(10分钟后重现)  1=模糊(间隔减半，至少12小时)  2=记得(1→2→4→7→14天阶梯) */
-const SRS = {
-  LADDER: [1, 2, 4, 7, 14], // 天
+/* =========================================================
+ *  srs.js —— 选题、抽卡策略
+ *  目标：碎片时间也能高效复习 —— 优先薄弱题、到期题，其次新题。
+ * ======================================================= */
+(function (global) {
+  'use strict';
 
-  async state(id) {
-    const s = await DB.get('srs', id);
-    return s || { id, reps: 0, good: 0, interval: 0, due: 0, lapses: 0 };
-  },
-
-  async save(st) { await DB.put('srs', st); },
-
-  async grade(id, g) {
-    const st = await this.state(id);
-    const now = Date.now();
-    st.reps = (st.reps || 0) + 1;
-    if (g === 0) {
-      st.lapses = (st.lapses || 0) + 1;
-      st.good = 0;
-      st.interval = 0;
-      st.due = now + 10 * 60 * 1000;               // 10 分钟后
-    } else if (g === 1) {
-      st.good = 0;
-      st.interval = Math.max(0.5, (st.interval || 1) * 0.5);
-      st.due = now + st.interval * 86400000;
-    } else {
-      st.good = (st.good || 0) + 1;
-      // 记得：1→2→4→7→14 天阶梯（首次背会 1 天后即复习，贴合冲刺节奏）
-      st.interval = SRS.LADDER[Math.min(Math.max(st.good - 1, 0), SRS.LADDER.length - 1)];
-      st.due = now + st.interval * 86400000;
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = a[i]; a[i] = a[j]; a[j] = t;
     }
-    await this.save(st);
-    await Stats.bump();
-    return st;
-  },
-
-  async dueIds(ids) {
-    const now = Date.now();
-    const due = [];
-    for (const id of ids) {
-      const s = await this.state(id);
-      // 只统计“学过且到期”的卡；从未学过的卡由调用方作为新卡单独处理
-      if ((s.reps || 0) > 0 && (s.due || 0) <= now) due.push(id);
-    }
-    return due;
-  },
-
-  async seenIds() {
-    const all = await DB.getAll('srs');
-    return new Set(all.map((s) => s.id));
-  },
-
-  async reset() { await DB.clear('srs'); }
-};
-
-/* 打卡统计：meta['stats'] = { days: { 'YYYY-MM-DD': n } } */
-const Stats = {
-  dayKey(d = new Date()) {
-    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  },
-  async get() {
-    const s = await DB.get('meta', 'stats');
-    return s && s.days ? s : { days: {} };
-  },
-  async bump() {
-    const s = await this.get();
-    const k = this.dayKey();
-    s.days[k] = (s.days[k] || 0) + 1;
-    await DB.put('meta', { k: 'stats', days: s.days });
-  },
-  async todayCount() {
-    const s = await this.get();
-    return s.days[this.dayKey()] || 0;
-  },
-  async streak() {
-    const s = await this.get();
-    let n = 0;
-    const d = new Date();
-    // 今天没学也允许从昨天起算（宽容一天）
-    if (!s.days[this.dayKey(d)]) d.setDate(d.getDate() - 1);
-    while (s.days[this.dayKey(d)]) {
-      n++;
-      d.setDate(d.getDate() - 1);
-    }
-    return n;
-  },
-  async lastDays(n) {
-    const s = await this.get();
-    const out = [];
-    const d = new Date();
-    d.setDate(d.getDate() - (n - 1));
-    for (let i = 0; i < n; i++) {
-      out.push({ key: this.dayKey(d), day: d.getDate(), count: s.days[this.dayKey(d)] || 0 });
-      d.setDate(d.getDate() + 1);
-    }
-    return out;
+    return a;
   }
-};
+
+  var SRS = {
+    shuffle: shuffle,
+
+    /* 给题目打分：分数越高越该练 */
+    score: function (item) {
+      var p = global.Store.qp(item.id);
+      if (!p) return 60 + Math.random() * 25;          // 新题：中高优先
+      var s = 0;
+      if (p.due && p.due <= Date.now()) s += 70;        // 到期
+      var acc = p.n ? p.r / p.n : 0;
+      s += (1 - acc) * 55;                              // 错得多的优先
+      s += Math.max(0, 4 - (p.box || 0)) * 7;           // 熟练度低优先
+      if (p.last && Date.now() - p.last < 3600000) s -= 45; // 刚做过，降权
+      return s + Math.random() * 12;
+    },
+
+    /* 从题目池里挑 n 道，priority: 'smart' | 'new' | 'wrong' | 'all' */
+    pickQuestions: function (pool, n, priority) {
+      var list = pool.slice();
+      if (priority === 'new') {
+        list = list.filter(function (q) { return !global.Store.qp(q.id); });
+        return shuffle(list).slice(0, n);
+      }
+      if (priority === 'wrong') {
+        list = list.filter(function (q) {
+          var p = global.Store.qp(q.id);
+          return p && p.w > 0;
+        });
+        list.sort(function (a, b) { return SRS.score(b) - SRS.score(a); });
+        return list.slice(0, n);
+      }
+      if (priority === 'all') return shuffle(list).slice(0, n);
+      list.sort(function (a, b) { return SRS.score(b) - SRS.score(a); });
+      return list.slice(0, n);
+    },
+
+    /* 抽卡：mode = 'all' | 'unknown' | 'new' */
+    pickCards: function (pool, n, mode) {
+      var list = pool.slice();
+      if (mode === 'unknown') {
+        list = list.filter(function (c) {
+          var p = global.Store.cp(c.id);
+          return p && (p.u || 0) > 0 && (p.u || 0) >= (p.k || 0);
+        });
+      } else if (mode === 'new') {
+        list = list.filter(function (c) { return !global.Store.cp(c.id); });
+      }
+      return shuffle(list).slice(0, n);
+    },
+
+    /* 错题本：错过且还没连续答对 3 次的题，按「错得多、连对少」排序 */
+    wrongList: function (bank) {
+      var S = global.Store;
+      var out = [];
+      bank.forEach(function (q) {
+        var p = S.qp(q.id);
+        if (S.inWrongBook(p)) out.push({ q: q, p: p });
+      });
+      out.sort(function (a, b) {
+        var sa = (a.p.w || 0) * 10 + (3 - (a.p.cs || 0)) * 3;
+        var sb = (b.p.w || 0) * 10 + (3 - (b.p.cs || 0)) * 3;
+        return sb - sa;
+      });
+      return out;
+    },
+
+    /* 章节掌握度 0-100 */
+    chapterMastery: function (bank, ch) {
+      var items = bank.filter(function (q) { return q.chapter === ch && q.mode === 'quick'; });
+      if (!items.length) return 0;
+      var sum = 0;
+      items.forEach(function (q) {
+        var p = global.Store.qp(q.id);
+        if (!p) return;
+        var acc = p.n ? p.r / p.n : 0;
+        sum += acc * Math.min(1, p.n / 2) * 100 * (0.4 + 0.6 * ((p.box || 0) / 5));
+      });
+      return Math.round(Math.min(100, sum / items.length * 1.35));
+    }
+  };
+
+  global.SRS = SRS;
+})(window);

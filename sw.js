@@ -1,65 +1,101 @@
-/* 碎片学社 Service Worker：静态资源缓存优先，HTML 网络优先（便于迭代更新） */
-const CACHE = 'suipian-v5';
-const ASSETS = [
+/* =========================================================
+ *  sw.js —— 离线缓存 + 自动更新
+ *
+ *  策略（2025 版）：
+ *   - 所有同源 GET：**网络优先**，且强制绕过 HTTP 缓存（cache: 'no-store'）
+ *     → 你一更新，同学下次打开立刻是新版
+ *   - 网络失败（没网）才回退到本地缓存 → 照样能用
+ *   - 新版本装好后通知页面，页面提示「有新版本」并自动刷新
+ *
+ *  【重要】每次发布新版，把下面的 VERSION 数字 +1（或改成当天日期）。
+ *  这样能强制淘汰所有人手机里的旧缓存。
+ * ======================================================= */
+var VERSION = '20260605-1';
+var CACHE = 'jsjnet-' + VERSION;
+
+var PRECACHE = [
   './',
   './index.html',
-  './css/style.css',
-  './js/db.js',
-  './js/srs.js',
-  './js/app.js',
   './manifest.webmanifest',
-  './data/bank/merged.json',
+  './css/style.css',
+  './js/config.js',
+  './js/store.js',
+  './js/srs.js',
+  './js/cloud.js',
+  './js/app.js',
+  './data/bank.json',
   './data/mindmap.json',
+  './data/cards.json',
   './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/maskable-512.png'
+  './icons/icon-512.png'
 ];
 
-self.addEventListener('install', (e) => {
+/* ---------------- 安装：预缓存 + 立刻接管 ---------------- */
+self.addEventListener('install', function (e) {
   e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then(function (c) {
+        // 逐个添加，单个失败不影响整体安装
+        return Promise.all(PRECACHE.map(function (u) {
+          return c.add(new Request(u, { cache: 'reload' })).catch(function () { });
+        }));
+      })
+      .then(function () { return self.skipWaiting(); })
   );
 });
 
-self.addEventListener('activate', (e) => {
+/* ---------------- 激活：清掉所有旧版本缓存 ---------------- */
+self.addEventListener('activate', function (e) {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+      .then(function (keys) {
+        return Promise.all(keys.map(function (k) {
+          if (k !== CACHE) return caches.delete(k);
+        }));
+      })
+      .then(function () { return self.clients.claim(); })
+      .then(function () {
+        // 通知已打开的页面：新版本已就绪
+        return self.clients.matchAll({ type: 'window' }).then(function (list) {
+          list.forEach(function (c) { c.postMessage({ type: 'UPDATED', version: VERSION }); });
+        });
+      })
   );
 });
 
-self.addEventListener('fetch', (e) => {
-  const req = e.request;
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
-
-  // HTML：网络优先，失败回退缓存
-  if (req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('index.html')) {
-    e.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('./index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('./index.html'))
-    );
-    return;
+/* ---------------- 手动要求接管（页面点「立即更新」时） ---------------- */
+self.addEventListener('message', function (e) {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (e.data && e.data.type === 'VERSION' && e.source) {
+    e.source.postMessage({ type: 'VERSION', version: VERSION });
   }
+});
 
-  // 其余资源：缓存优先，未命中再请求并回填
+/* ---------------- 请求拦截 ---------------- */
+self.addEventListener('fetch', function (e) {
+  var req = e.request;
+  if (req.method !== 'GET') return;
+
+  var u = new URL(req.url);
+  // 不拦截跨域（Supabase 等）
+  if (u.origin !== self.location.origin) return;
+
   e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => {
-      if (hit) return hit;
-      return fetch(req).then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(req, copy));
+    fetch(req, { cache: 'no-store' })       // ← 关键：绕过 HTTP 缓存，永远拿最新的
+      .then(function (res) {
+        if (res && res.status === 200) {
+          var copy = res.clone();
+          caches.open(CACHE).then(function (c) { c.put(req, copy); }).catch(function () { });
         }
         return res;
-      });
-    })
+      })
+      .catch(function () {
+        // 没网 → 用缓存
+        return caches.match(req).then(function (hit) {
+          if (hit) return hit;
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return new Response('', { status: 504, statusText: 'offline' });
+        });
+      })
   );
 });
