@@ -160,12 +160,24 @@
     /* ---------------- 题目进度 ---------------- */
     qp: function (id) { return this.data.qprog[id] || null; },
 
+    /* 错题本规则：错过就进本子；连续答对 WRONG_CLEAR 次就移出 */
+    WRONG_CLEAR: 3,
+
     recordAnswer: function (id, right) {
-      var p = this.data.qprog[id] || { n: 0, r: 0, w: 0, box: 0, due: 0, last: 0 };
+      var p = this.data.qprog[id] || { n: 0, r: 0, w: 0, box: 0, due: 0, last: 0, cs: 0 };
       p.n++;
       p.last = Date.now();
-      if (right) { p.r++; p.box = Math.min(5, (p.box || 0) + 1); }
-      else { p.w++; p.box = 0; }
+      if (right) {
+        p.r++;
+        p.cs = (p.cs || 0) + 1;                       // 当前连续答对次数
+        p.box = Math.min(5, (p.box || 0) + 1);
+      } else {
+        p.w++;
+        p.cs = 0;                                     // 答错 → 连对清零，重新回错题本
+        p.box = 0;
+        p.firstWrong = p.firstWrong || Date.now();
+        p.lastWrong = Date.now();
+      }
       p.due = Date.now() + [0, 1, 1, 2, 4, 7, 15][p.box] * 86400000;
       this.data.qprog[id] = p;
       var d = this.day();
@@ -173,6 +185,18 @@
       if (right) d.r = (d.r || 0) + 1;
       this.save();
       return p;
+    },
+
+    /* 这道题还在错题本里吗 */
+    inWrongBook: function (p) {
+      if (!p || !p.w) return false;
+      return (p.cs || 0) < this.WRONG_CLEAR;
+    },
+
+    /* 手动把某题移出错题本（记为已掌握） */
+    clearWrong: function (id) {
+      var p = this.data.qprog[id];
+      if (p) { p.cs = this.WRONG_CLEAR; this.save(true); }
     },
 
     /* ---------------- 卡片 ---------------- */

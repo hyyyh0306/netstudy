@@ -63,6 +63,22 @@
       return shuffle(list).slice(0, n);
     },
 
+    /* 错题本：错过且还没连续答对 3 次的题，按「错得多、连对少」排序 */
+    wrongList: function (bank) {
+      var S = global.Store;
+      var out = [];
+      bank.forEach(function (q) {
+        var p = S.qp(q.id);
+        if (S.inWrongBook(p)) out.push({ q: q, p: p });
+      });
+      out.sort(function (a, b) {
+        var sa = (a.p.w || 0) * 10 + (3 - (a.p.cs || 0)) * 3;
+        var sb = (b.p.w || 0) * 10 + (3 - (b.p.cs || 0)) * 3;
+        return sb - sa;
+      });
+      return out;
+    },
+
     /* 章节掌握度 0-100 */
     chapterMastery: function (bank, ch) {
       var items = bank.filter(function (q) { return q.chapter === ch && q.mode === 'quick'; });

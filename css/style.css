@@ -469,6 +469,40 @@ textarea.field{height:auto;padding:12px 14px;line-height:1.55;resize:vertical;mi
 }
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* ============ 搜索 ============ */
+.searchbar{position:relative;margin-bottom:16px}
+.searchbar input{
+  width:100%;height:46px;padding:0 40px 0 40px;border-radius:14px;
+  background:var(--card);border:1.5px solid var(--line);outline:none;
+  font-size:15px;box-shadow:var(--shadow)
+}
+.searchbar input:focus{border-color:var(--brand)}
+.searchbar input::-webkit-search-cancel-button{display:none}
+.searchbar .si{position:absolute;left:13px;top:14px;color:var(--text-3);pointer-events:none}
+.searchbar .sx{
+  position:absolute;right:8px;top:8px;width:30px;height:30px;border-radius:50%;
+  display:grid;place-items:center;font-size:19px;color:var(--text-3);background:var(--bg)
+}
+.res{
+  padding:12px 14px;border-radius:14px;background:var(--card);
+  box-shadow:var(--shadow);margin-bottom:9px
+}
+.res:active{background:var(--bg)}
+.res .rt{
+  font-size:14.5px;line-height:1.5;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden
+}
+.res .rs{font-size:11.5px;color:var(--text-3);margin-top:4px;line-height:1.45}
+.res mark{background:rgba(79,110,247,.20);color:inherit;border-radius:3px;padding:0 2px}
+@media (prefers-color-scheme: dark){ .res mark{background:rgba(123,147,255,.28)} }
+
+/* ============ 错题本 ============ */
+.wb-dots{display:inline-flex;gap:3px;align-items:center}
+.wb-dots i{
+  width:7px;height:7px;border-radius:50%;background:var(--line);display:block
+}
+.wb-dots i.on{background:var(--ok)}
+
 /* ============ 管理端 ============ */
 .minirow{
   display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line);

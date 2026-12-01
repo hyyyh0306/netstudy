@@ -107,7 +107,8 @@
     if (!st) return;
     var isRoot = stack.length === 1;
     btnBack.hidden = isRoot;
-    btnAct.hidden = true;
+    /* 根页面右上角常驻「搜索」 */
+    btnAct.hidden = !isRoot && st.name !== 'search';
 
     if (isRoot) {
       var tt = TAB_TITLE[st.tab] || [st.tab, ''];
@@ -173,7 +174,7 @@
     h += '<div class="hero">';
     h += '<div class="row between"><div>';
     h += '<div class="hero-t">' + greet + who + '</div>';
-    h += '<div class="hero-s">' + (examLine || '每天一点点，考前不慌张') + '</div>';
+    h += '<div class="hero-s">' + (examLine || '') + '</div>';
     h += '</div>';
     h += '<div class="ring"><svg viewBox="0 0 64 64"><circle class="bgc" cx="32" cy="32" r="27"/>' +
       '<circle class="fgc" cx="32" cy="32" r="27" stroke-dasharray="169.6" stroke-dashoffset="' +
@@ -297,25 +298,30 @@
 
     var h = '';
     h += '<div class="grid2 mb12">';
-    h += '<div class="stat b"><b>' + quick.length + '</b><span>碎片题总数</span></div>';
-    h += '<div class="stat g"><b>' + seen + '</b><span>已练过</span></div>';
+    h += '<div class="stat b"><b>' + quick.length + '</b><span>碎片题</span></div>';
+    h += '<div class="stat g"><b>' + seen + '</b><span>已练</span></div>';
     h += '</div>';
+
+    var wrongN = SRS.wrongList(DB.bank).length;
 
     h += '<div class="card" style="background:linear-gradient(135deg,var(--brand),var(--brand-2));color:#fff;box-shadow:0 10px 26px -14px var(--brand)">';
     h += '<div class="row between"><div>';
     h += '<div style="font-size:17px;font-weight:700">碎片刷题</div>';
-    h += '<div class="tiny" style="opacity:.86;margin-top:3px">排队、等车的两三分钟就能练几道</div>';
+    h += '<div class="tiny" style="opacity:.86;margin-top:3px">选择 · 判断 · 填空</div>';
     h += '</div><div style="font-size:30px">📝</div></div>';
-    h += '<div class="tiny" style="opacity:.9;margin-top:12px">选择 · 判断 · 简单填空 ｜ 不涉及计算</div>';
     h += '<button class="btn block mt12" id="go-quick" style="background:#fff;color:var(--brand)">开始刷题</button>';
     h += '</div>';
 
-    h += '<div class="card">';
-    h += '<div class="row between"><div>';
-    h += '<div style="font-size:16px;font-weight:700">大题攻坚</div>';
-    h += '<div class="tiny dim" style="margin-top:3px">计算题 / 简答 / 综合 —— 坐下来认真写</div>';
-    h += '</div><div style="font-size:26px">✍️</div></div>';
-    h += '<button class="btn ghost block mt12" id="go-big">进入大题（' + deep.length + ' 道）</button>';
+    h += '<div class="grid2">';
+    h += '<button class="card" style="padding:15px;margin:0;text-align:left;box-shadow:var(--shadow)" id="go-big">' +
+      '<div style="font-size:24px">✍️</div>' +
+      '<div class="b sm mt8">大题攻坚</div>' +
+      '<div class="tiny dim">' + deep.length + ' 道</div></button>';
+    h += '<button class="card" style="padding:15px;margin:0;text-align:left;box-shadow:var(--shadow)" id="go-wrong">' +
+      '<div style="font-size:24px">📕</div>' +
+      '<div class="b sm mt8">错题本</div>' +
+      '<div class="tiny ' + (wrongN ? '' : 'dim') + '" style="' + (wrongN ? 'color:var(--bad)' : '') + '">' +
+      (wrongN ? wrongN + ' 题待攻克' : '暂无错题') + '</div></button>';
     h += '</div>';
 
     h += '<div class="sec-title"><span>练哪一章</span></div>';
@@ -327,19 +333,18 @@
     });
     h += '</div>';
 
-    h += '<div class="sec-title"><span>怎么出题</span></div>';
+    h += '<div class="sec-title"><span>出题方式</span></div>';
     h += '<div class="seg" id="prio">' +
-      '<button class="on" data-p="smart">智能（薄弱优先）</button>' +
-      '<button data-p="new">只出没做过的</button>' +
-      '<button data-p="wrong">只练错题</button>' +
+      '<button class="on" data-p="smart">智能</button>' +
+      '<button data-p="new">新题</button>' +
+      '<button data-p="wrong">错题</button>' +
       '<button data-p="all">随机</button></div>';
-
-    h += '<div class="card mt12 flat"><div class="tiny muted">💡 智能模式会优先推：到期待复习的、以前做错的、刚学会还不牢的题。做错的题会重新进入队列。</div></div>';
 
     view.innerHTML = h;
 
     $('#go-quick').onclick = function () { startQuiz(quizPick); };
     $('#go-big').onclick = function () { go('quiz', 'bigList', {}, '大题攻坚'); };
+    $('#go-wrong').onclick = function () { go('quiz', 'wrongBook', {}, '错题本'); };
     Array.prototype.forEach.call(view.querySelectorAll('#chips .chip'), function (b) {
       b.onclick = function () {
         Array.prototype.forEach.call(view.querySelectorAll('#chips .chip'), function (x) { x.classList.remove('on'); });
@@ -608,7 +613,7 @@
     var byCh = {};
     deep.forEach(function (q) { (byCh[q.chapter] = byCh[q.chapter] || []).push(q); });
 
-    var h = '<div class="card flat mb12"><div class="tiny muted">大题先自己写，再点开答案对照。标记「已掌握」的会记进进度。</div></div>';
+    var h = '';
     Object.keys(byCh).sort(function (a, b) { return a - b; }).forEach(function (ch) {
       var list = byCh[ch];
       var done = list.filter(function (q) { var p = S.qp(q.id); return p && p.r > 0; }).length;
@@ -655,7 +660,7 @@
     h += '<div class="markrow" id="markrow">';
     h += '<button class="btn primary" id="show-ans">看答案</button>';
     h += '</div>';
-    h += '<div class="card flat mt12"><div class="tiny muted">建议：先在纸上写完整步骤，再对照答案。算错了就再来一遍，比只看答案有效得多。</div></div>';
+
 
     view.innerHTML = h;
 
@@ -674,6 +679,326 @@
   };
 
   /* =========================================================
+   *  检索：一框搜全站（概念 / 题目 / 导图）
+   * ======================================================= */
+  var SIDX = null;
+
+  function buildSearchIndex() {
+    if (SIDX) return SIDX;
+    var list = [];
+
+    // 背诵卡片 = 概念解析
+    (DB.cards || []).forEach(function (c) {
+      list.push({
+        kind: 'card', id: c.id, ref: c,
+        title: c.q,
+        sub: '第' + c.ch + '章 · ' + (c.topic || '') + ' · ' + (c.tag || ''),
+        hay: low(c.q + ' ' + (c.topic || '') + ' ' + (c.a || '') + ' ' + (c.tip || ''))
+      });
+    });
+
+    // 题目
+    DB.bank.forEach(function (q) {
+      list.push({
+        kind: 'q', id: q.id, ref: q,
+        title: q.stem,
+        sub: '第' + q.chapter + '章 · ' + (TYPE[q.type] || '') + (q.knowledge ? ' · ' + q.knowledge.split('——').pop() : ''),
+        hay: low(q.stem + ' ' + (q.knowledge || '') + ' ' + (q.options || []).map(function (o) { return o.t; }).join(' '))
+      });
+    });
+
+    // 思维导图：小导图整体 + 大导图整体，记录命中的节点
+    (DB.mind.chapters || []).forEach(function (ch) {
+      var collect = function (root, label, isBig, smallId) {
+        var hits = [], all = [];
+        (function walk(n, path) {
+          var p = path.concat([n.t]);
+          all.push(n.t);
+          (n.c || []).forEach(function (k) { walk(k, p); });
+        })(root, []);
+        list.push({
+          kind: 'mind', id: smallId || ch.id, ref: { chId: ch.id, smallId: smallId, isBig: isBig },
+          title: label, sub: '第' + ch.no + '章 ' + ch.title + ' · ' + (isBig ? '大导图' : '小导图'),
+          nodes: all,
+          hay: low(all.join(' '))
+        });
+      };
+      collect(ch.big, (ch.subtitle || ch.title) + '（大导图）', true, null);
+      (ch.small || []).forEach(function (s) { collect(s, s.title, false, s.id); });
+    });
+
+    SIDX = list;
+    return list;
+  }
+
+  function low(s) { return String(s || '').toLowerCase(); }
+
+  function searchAll(query) {
+    var idx = buildSearchIndex();
+    var terms = low(query).trim().split(/[\s,，、]+/).filter(Boolean);
+    if (!terms.length) return [];
+    var out = [];
+    for (var i = 0; i < idx.length; i++) {
+      var it = idx[i], hay = it.hay, ok = true;
+      for (var j = 0; j < terms.length; j++) {
+        if (hay.indexOf(terms[j]) < 0) { ok = false; break; }
+      }
+      if (!ok) continue;
+      // 打分：标题命中 > 正文命中；越短越靠前
+      var score = 0;
+      var tl = low(it.title);
+      for (var k = 0; k < terms.length; k++) {
+        if (tl.indexOf(terms[k]) >= 0) score += 40;
+        if (tl.indexOf(terms[k]) === 0) score += 25;
+      }
+      score += Math.max(0, 30 - (it.title.length / 6));
+      if (it.kind === 'card') score += 6;
+      if (it.kind === 'mind') score += 3;
+      var hitNodes = [];
+      if (it.kind === 'mind' && it.nodes) {
+        for (var m = 0; m < it.nodes.length && hitNodes.length < 4; m++) {
+          var nl = low(it.nodes[m]);
+          var allHit = terms.every(function (t) { return nl.indexOf(t) >= 0 || hay.indexOf(t) >= 0; });
+          if (allHit && terms.some(function (t) { return nl.indexOf(t) >= 0; })) hitNodes.push(it.nodes[m]);
+        }
+        if (hitNodes.length) score += hitNodes.length * 5;
+      }
+      it.score = score;
+      it.hitNodes = hitNodes;
+      out.push(it);
+    }
+    out.sort(function (a, b) { return b.score - a.score; });
+    return out;
+  }
+
+  function hl(text, query) {
+    var s = esc(text);
+    var terms = low(query).trim().split(/[\s,，、]+/).filter(Boolean);
+    terms.forEach(function (t) {
+      if (!t) return;
+      var re = new RegExp('(' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+      s = s.replace(re, '<mark>$1</mark>');
+    });
+    return s;
+  }
+
+  VIEWS.search = function (p) {
+    setTop('搜索', '');
+    var q = p.q || '';
+    var back = cur().tab;
+
+    var h = '';
+    h += '<div class="searchbar">' +
+      '<span class="si"><svg viewBox="0 0 24 24" style="width:18px;height:18px"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg></span>' +
+      '<input id="sq" type="search" placeholder="搜知识点、概念、题目…" value="' + esc(q) + '" autocomplete="off">' +
+      (q ? '<button class="sx" id="sx">×</button>' : '') +
+      '</div>';
+
+    if (!q) {
+      var chips = ['子网掩码', 'CSMA/CD', '三次握手', '拥塞控制', 'CRC', '奈氏准则', 'VLAN', 'DNS', '滑动窗口', 'ARP', 'NAT', 'TCP'];
+      h += '<div class="sec-title"><span>试试这些</span></div>';
+      h += '<div style="display:flex;flex-wrap:wrap;gap:8px">';
+      chips.forEach(function (c) {
+        h += '<button class="chip" data-try="' + esc(c) + '">' + esc(c) + '</button>';
+      });
+      h += '</div>';
+      view.innerHTML = h;
+      bindSearchInput(back);
+      Array.prototype.forEach.call(view.querySelectorAll('[data-try]'), function (b) {
+        b.onclick = function () { stack[stack.length - 1].params = { q: b.dataset.try }; render(); };
+      });
+      return;
+    }
+
+    var res = searchAll(q);
+    var cards = res.filter(function (r) { return r.kind === 'card'; });
+    var qs = res.filter(function (r) { return r.kind === 'q'; });
+    var mms = res.filter(function (r) { return r.kind === 'mind'; });
+
+    if (!res.length) {
+      h += '<div class="empty"><div class="e1">🔍</div>没找到「' + esc(q) + '」<br>' +
+        '<span class="tiny">换个更短的词试试，比如只输「子网」</span></div>';
+      view.innerHTML = h;
+      bindSearchInput(back);
+      return;
+    }
+
+    h += '<div class="tiny dim" style="margin:2px 0 12px">找到 ' + res.length + ' 条：' +
+      (cards.length ? '概念 ' + cards.length : '') +
+      (cards.length && qs.length ? ' · ' : '') + (qs.length ? '题目 ' + qs.length : '') +
+      ((cards.length || qs.length) && mms.length ? ' · ' : '') + (mms.length ? '导图 ' + mms.length : '') + '</div>';
+
+    if (cards.length) {
+      h += '<div class="sec-title"><span>概念解析</span></div>';
+      cards.slice(0, 12).forEach(function (r) {
+        h += '<div class="res" data-card="' + r.id + '">' +
+          '<div class="rt">' + hl(r.ref.q, q) + '</div>' +
+          '<div class="rs">' + esc(r.sub) + '</div></div>';
+      });
+    }
+
+    if (mms.length) {
+      h += '<div class="sec-title"><span>思维导图</span></div>';
+      mms.slice(0, 10).forEach(function (r) {
+        h += '<div class="res" data-mind="' + esc(r.ref.chId) + '" data-small="' + esc(r.ref.smallId || '') + '">' +
+          '<div class="rt">' + hl(r.title, q) + '</div>' +
+          '<div class="rs">' + esc(r.sub) +
+          (r.hitNodes.length ? '　命中：' + r.hitNodes.map(function (n) { return esc(n); }).join('、') : '') +
+          '</div></div>';
+      });
+    }
+
+    if (qs.length) {
+      h += '<div class="sec-title"><span>相关题目</span><span class="dim tiny">' + Math.min(20, qs.length) + '/' + qs.length + '</span></div>';
+      qs.slice(0, 20).forEach(function (r) {
+        h += '<div class="res" data-q="' + r.id + '">' +
+          '<div class="rt">' + hl(r.ref.stem, q) + '</div>' +
+          '<div class="rs">' + esc(r.sub) + '</div></div>';
+      });
+    }
+
+    view.innerHTML = h;
+    bindSearchInput(back);
+
+    Array.prototype.forEach.call(view.querySelectorAll('[data-card]'), function (el) {
+      el.onclick = function () { showCardSheet(el.dataset.card); };
+    });
+    Array.prototype.forEach.call(view.querySelectorAll('[data-q]'), function (el) {
+      el.onclick = function () { showQSheet(el.dataset.q); };
+    });
+    Array.prototype.forEach.call(view.querySelectorAll('[data-mind]'), function (el) {
+      el.onclick = function () {
+        var small = el.dataset.small;
+        if (small) go('mind', 'mindTree', { ch: el.dataset.mind, id: small, kind: 'small', expand: 3 }, '导图');
+        else go('mind', 'mindTree', { ch: el.dataset.mind, kind: 'big', expand: 2 }, '大导图');
+      };
+    });
+  };
+
+  function bindSearchInput(back) {
+    var inp = $('#sq');
+    if (!inp) return;
+    var timer = null;
+    inp.oninput = function () {
+      clearTimeout(timer);
+      var v = inp.value;
+      timer = setTimeout(function () {
+        stack[stack.length - 1].params = { q: v };
+        render();
+        setTimeout(function () {
+          var i2 = $('#sq');
+          if (i2) { i2.focus(); try { i2.setSelectionRange(i2.value.length, i2.value.length); } catch (e) { } }
+        }, 0);
+      }, 260);
+    };
+    var x = $('#sx');
+    if (x) x.onclick = function () { stack[stack.length - 1].params = { q: '' }; render(); };
+  }
+
+  function showCardSheet(cid) {
+    var c = (DB.cards || []).filter(function (x) { return x.id === cid; })[0];
+    if (!c) return;
+    openSheet(
+      '<div class="qmeta mb12"><span class="pill">' + esc(c.tag || '') + '</span>' +
+      '<span class="pill gray">第' + c.ch + '章</span>' +
+      (c.topic ? '<span class="pill gray">' + esc(c.topic) + '</span>' : '') + '</div>' +
+      '<div class="b" style="font-size:16.5px;line-height:1.55">' + esc(c.q) + '</div>' +
+      '<div class="answerbox" style="margin-top:14px">' + esc(c.a) + '</div>' +
+      (c.tip ? '<div class="tiny dim mt12">💡 ' + esc(c.tip) + '</div>' : '') +
+      '<button class="btn primary block mt16" id="sh-ok">知道了</button>'
+    );
+    var b = document.getElementById('sh-ok');
+    if (b) b.onclick = closeSheet;
+  }
+
+  function showQSheet(qid) {
+    var q = BY_ID[qid];
+    if (!q) return;
+    var ans = (q.answer || []).join(' / ');
+    var opts = (q.options || []).map(function (o) {
+      var isAns = (q.answer || []).indexOf(o.k) >= 0;
+      return '<div class="opt" style="' + (isAns ? 'border-color:var(--ok);background:var(--ok-soft)' : '') + '">' +
+        '<span class="k" style="' + (isAns ? 'background:var(--ok);color:#fff' : '') + '">' + o.k + '</span>' +
+        '<span class="grow">' + esc(o.t) + '</span></div>';
+    }).join('');
+    openSheet(
+      '<div class="qmeta mb12"><span class="pill">' + esc(TYPE[q.type] || '') + '</span>' +
+      '<span class="pill gray">第' + q.chapter + '章</span>' +
+      (q.difficulty ? '<span class="pill gray">' + esc(q.difficulty) + '</span>' : '') + '</div>' +
+      '<div style="font-size:15.5px;line-height:1.6">' + esc(q.stem) + '</div>' +
+      opts +
+      (q.options && q.options.length ? '' : '<div class="answerbox mt12">' + esc(ans) + '</div>') +
+      (q.knowledge ? '<div class="tiny dim mt12">' + esc(q.knowledge) + '</div>' : '') +
+      '<button class="btn primary block mt16" id="sh-ok">知道了</button>'
+    );
+    var b = document.getElementById('sh-ok');
+    if (b) b.onclick = closeSheet;
+  }
+
+  /* =========================================================
+   *  错题本
+   * ======================================================= */
+  VIEWS.wrongBook = function () {
+    setTop('错题本', '');
+    var list = SRS.wrongList(DB.bank);
+    var h = '';
+
+    if (!list.length) {
+      h += '<div class="empty"><div class="e1">🎉</div>错题本是空的' +
+        '<div class="tiny mt12">做错过的题会进这里，<br>连续答对 3 次后自动移出。</div></div>';
+      view.innerHTML = h;
+      return;
+    }
+
+    var quick = list.filter(function (x) { return x.q.mode === 'quick'; });
+    var deep = list.filter(function (x) { return x.q.mode === 'deep'; });
+
+    h += '<div class="row mb12" style="gap:10px">' +
+      '<button class="btn primary grow" id="wb-redo">重做错题（' + quick.length + '）</button></div>';
+    h += '<div class="tiny dim mb12">连续答对 3 次自动移出　·　错 ' + list.length + ' 题' +
+      (deep.length ? '（其中大题 ' + deep.length + '）' : '') + '</div>';
+
+    h += '<div class="list">';
+    list.forEach(function (x) {
+      var q = x.q, p = x.p;
+      var cs = p.cs || 0;
+      var dots = '';
+      for (var i = 0; i < 3; i++) {
+        dots += '<i class="d' + (i < cs ? ' on' : '') + '"></i>';
+      }
+      var status = cs > 0 ? ('已连对 ' + cs + ' 次') : '还没连对';
+      h += '<div class="li" data-wb="' + q.id + '" style="align-items:flex-start">' +
+        '<div class="ic" style="background:var(--bad-soft);color:var(--bad)">' +
+        (TYPE[q.type] || '').slice(0, 1) + '</div>' +
+        '<div class="grow"><div class="sm" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">' +
+        esc(q.stem) + '</div>' +
+        '<div class="row mt8" style="gap:8px;flex-wrap:wrap">' +
+        '<span class="pill bad">错 ' + (p.w || 0) + ' 次</span>' +
+        '<span class="pill gray">对 ' + (p.r || 0) + ' 次</span>' +
+        '<span class="pill ' + (cs > 0 ? 'warn' : 'gray') + '">' + status + '</span>' +
+        '<span class="wb-dots">' + dots + '</span>' +
+        '</div></div></div>';
+    });
+    h += '</div>';
+
+    view.innerHTML = h;
+
+    $('#wb-redo').onclick = function () {
+      if (!quick.length) { toast('错题本里没有碎片题'); return; }
+      var items = quick.slice().sort(function () { return Math.random() - 0.5; })
+        .slice(0, 20).map(function (x) { return x.q; });
+      go('quiz', 'quizSession', { items: items, i: 0, right: 0, title: '错题重做' }, '错题重做');
+    };
+    Array.prototype.forEach.call(view.querySelectorAll('[data-wb]'), function (el) {
+      el.onclick = function () {
+        var q = BY_ID[el.dataset.wb];
+        if (q.mode === 'deep') { go('quiz', 'bigDetail', { id: q.id }, '大题'); return; }
+        go('quiz', 'quizSession', { items: [q], i: 0, right: 0, title: '单题重做' }, '单题重做');
+      };
+    });
+  };
+
+  /* =========================================================
    *  思维导图
    * ======================================================= */
   VIEWS.mind = function () {
@@ -683,7 +1008,7 @@
       return;
     }
     var h = '';
-    h += '<div class="card flat mb12"><div class="tiny muted">大导图用来「复习完自查」：先看主干，回忆细节，想不起来再展开。小导图用来一轮复习唤醒记忆。</div></div>';
+
 
     chs.forEach(function (c) {
       var smalls = c.small || [];
@@ -738,9 +1063,9 @@
     h += '<button class="btn sm" id="col-all">只看主干</button>';
     h += '</div>';
     h += '<div class="mm">';
-    h += mmNode(node, 0, p.kind === 'big' ? 0 : 1);
+    h += mmNode(node, 0, p.expand != null ? p.expand : (p.kind === 'big' ? 0 : 1));
     h += '</div>';
-    h += '<div class="card flat mt12"><div class="tiny muted">点任意一行可以展开 / 收起。大导图默认只显示主干，用来检验自己能不能把细节说出来。</div></div>';
+
     view.innerHTML = h;
 
     bindMM(view);
@@ -849,7 +1174,7 @@
     h += '<span class="pill gray">未背 ' + (cards.length - seen) + '</span>';
     h += '</div></div>';
 
-    h += '<div class="card flat mt12"><div class="tiny muted">卡片正面是问题，点一下翻到背面看答案，然后选「记住了」或「没记住」。选「只过没记住」可以专门刷这些卡。</div></div>';
+
 
     view.innerHTML = h;
     Array.prototype.forEach.call(view.querySelectorAll('#kind button'), function (b) {
@@ -984,7 +1309,7 @@
 
       h += '<div class="sec-title"><span>未完成 ' + open.length + '</span></div>';
       if (!open.length) {
-        h += '<div class="card flat"><div class="tiny muted" style="text-align:center;padding:10px">还没有待办。加一条：今天背 20 张卡 📖</div></div>';
+        h += '<div class="empty" style="padding:30px 20px">还没有待办</div>';
       } else {
         h += '<div class="card" style="padding:0">';
         open.forEach(function (t) { h += todoRow(t); });
@@ -997,14 +1322,14 @@
         done.slice(0, 20).forEach(function (t) { h += todoRow(t); });
         h += '</div>';
       }
-      h += '<div class="card flat mt12"><div class="tiny muted">小提示：把「复习」拆成具体小事（比如「看完第4章导图」「做 10 道子网划分」）更容易完成。</div></div>';
+  
     } else {
       h += '<div class="row mb12" style="gap:8px">';
       h += '<input class="field grow" id="newnote" placeholder="记点什么…（易错点、疑问）" autocomplete="off">';
       h += '<button class="btn primary" id="addnote" style="flex:0 0 auto">记</button>';
       h += '</div>';
       if (!d.notes.length) {
-        h += '<div class="card flat"><div class="tiny muted" style="text-align:center;padding:10px">还没有记录。可以把不懂的点记在这里，下次问老师。</div></div>';
+        h += '<div class="empty" style="padding:30px 20px">还没有记录</div>';
       } else {
         h += '<div class="list">';
         d.notes.forEach(function (n) {
@@ -1118,7 +1443,7 @@
     if (isAdmin) h += ' <span class="pill ok" style="font-size:10.5px;vertical-align:2px">管理员</span>';
     h += '</div>';
     h += '<div class="tiny dim">' + (d.profile.sid ? '学号 ' + esc(d.profile.sid) : '点「设置」填上名字和学号') + '</div></div>';
-    h += '<button class="btn sm" id="edit-profile">设置</button>';
+    h += '<button class="btn sm" id="edit-profile">编辑资料</button>';
     h += '</div>';
 
     h += '<div class="sec-title"><span>学习数据</span></div>';
@@ -1155,12 +1480,15 @@
     } else {
       h += li('☁️', '云端同步', '未配置（当前纯本地保存）', 'cloud');
     }
-    h += li('🎯', '学习目标与考试日期', '每日题量 / 倒计时', 'settings');
+    h += li('🎯', '设置', '考试日期 / 每日目标 / 版本号', 'settings');
     if (signed && isAdmin) h += li('🛡️', '管理后台', '看全班 40 人的进度', 'admin');
-    h += li('💾', '数据导出 / 导入', '换手机时用', 'databak');
+    h += li('💾', '数据备份', '导出 / 恢复学习进度', 'databak');
     h += '</div>';
 
-    h += '<div class="card flat mt12"><div class="tiny muted">当前数据保存在这台手机的浏览器里。清理浏览器数据会丢进度，考前别清。</div></div>';
+
+    h += '<div class="tiny dim" style="text-align:center;padding:14px 0 4px">v' + esc(CFG.version || '未知') +
+      '　·　' + DB.bank.length + ' 题　·　' + DB.cards.length + ' 张卡　·　' +
+      (DB.mind.chapters || []).length + ' 章导图</div>';
 
     view.innerHTML = h;
 
@@ -1322,8 +1650,7 @@
       h += '<button class="btn ghost block mt8" id="cl-test">连接自检（推荐先点这个）</button>';
       h += '<button class="btn plain block mt8" id="cl-out">退出登录</button>';
       h += '</div>';
-      h += '<div class="card flat"><div class="tiny muted">「连接自检」会逐项检查：档案读取、管理员名单、数据上报。' +
-        '有任何一项红叉，把提示原文发给课代表。</div></div>';
+
       view.innerHTML = h;
       $('#cl-sync').onclick = function () {
         toast('同步中…');
@@ -1548,6 +1875,15 @@
 
       /* 事件绑定 */
       btnBack.onclick = back;
+      btnAct.onclick = function () {
+        var st = cur();
+        if (!st) return;
+        if (st.name === 'search') { /* 已在搜索页：聚焦输入框 */
+          var i = $('#sq'); if (i) i.focus();
+          return;
+        }
+        go(st.tab, 'search', { q: '' }, '搜索');
+      };
       Array.prototype.forEach.call(tabbar.children, function (b) {
         b.onclick = function () { switchTab(b.dataset.tab); };
       });
