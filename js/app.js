@@ -170,7 +170,6 @@
     recent.forEach(function (r) { hmMax = Math.max(hmMax, r.q + r.c * 2); });
 
     var h = '';
-    h += installBannerHTML();
 
     h += '<div class="hero">';
     h += '<div class="row between"><div>';
@@ -241,7 +240,6 @@
     h += '</div>';
 
     view.innerHTML = h;
-    bindInstallBanner();
 
     var ci = $('#do-checkin');
     if (ci) ci.onclick = function () {
@@ -1001,168 +999,6 @@
   };
 
   /* =========================================================
-   *  安装到桌面：识别环境 + 引导
-   * ======================================================= */
-  var INSTALL = { prompt: null, standalone: false, ios: false, inApp: '', weak: false, chrome: false };
-
-  function detectInstall() {
-    var ua = navigator.userAgent || '';
-    // 每次都从头算，避免上一次的判断残留
-    INSTALL.standalone =
-      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-      (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) ||
-      window.navigator.standalone === true ||
-      (document.referrer || '').indexOf('android-app://') === 0;
-
-    INSTALL.ios = /iPad|iPhone|iPod/.test(ua) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-    // 这些 App 的内置浏览器不支持安装
-    INSTALL.inApp = '';
-    if (/MicroMessenger/i.test(ua)) INSTALL.inApp = '微信';
-    else if (/\bQQ\//.test(ua)) INSTALL.inApp = 'QQ';
-    else if (/Weibo/i.test(ua)) INSTALL.inApp = '微博';
-    else if (/AlipayClient/i.test(ua)) INSTALL.inApp = '支付宝';
-    else if (/DingTalk/i.test(ua)) INSTALL.inApp = '钉钉';
-    else if (/baiduboxapp/i.test(ua)) INSTALL.inApp = '百度';
-
-    // 这些国产浏览器只能建快捷方式，装不成真 App
-    var weakRe = /UCBrowser|MQQBrowser|Quark|baidubrowser|MiuiBrowser|HuaweiBrowser|HeytapBrowser|VivoBrowser|SamsungBrowser/i;
-    INSTALL.weak = weakRe.test(ua);
-
-    INSTALL.chrome = /Chrome\/\d+/.test(ua) && !/Edg\/|OPR\/|UCBrowser|MQQBrowser|Quark|SamsungBrowser/i.test(ua);
-    return INSTALL;
-  }
-
-  /* 给同学看的具体步骤 */
-  function installGuide() {
-    if (INSTALL.standalone) {
-      return { ok: true, title: '已经在 App 里了', lines: ['你正在以独立 App 方式使用 👍'] };
-    }
-    if (INSTALL.inApp) {
-      return {
-        state: 'inapp',
-        title: '请先换到浏览器打开',
-        lines: [
-          '你正在「' + INSTALL.inApp + '」里打开，它不支持安装 App。',
-          '点右上角 ··· → 选择「在浏览器打开」',
-          '然后在浏览器里点「添加到主屏幕」'
-        ]
-      };
-    }
-    if (INSTALL.ios) {
-      return {
-        state: 'ios',
-        title: 'iPhone 安装方法',
-        lines: [
-          '必须用 Safari（不要用微信或其它浏览器）',
-          '点底部中间的「分享」按钮 ⬆️',
-          '往下滑，选「添加到主屏幕」',
-          '点右上角「添加」'
-        ]
-      };
-    }
-    if (INSTALL.prompt) {
-      return { state: 'ready', title: '安装到手机桌面', lines: ['点下面的按钮，系统会弹出安装确认'] };
-    }
-    if (INSTALL.weak) {
-      return {
-        state: 'weak',
-        title: '当前浏览器装不了真 App',
-        lines: [
-          '你现在用的浏览器不支持 PWA 标准，',
-          '点「添加到桌面」只会建一个网页快捷方式，',
-          '点开后上方还是会显示网址栏。',
-          '想装成真 App，请用 Chrome 或 Edge 打开本页。'
-        ]
-      };
-    }
-    return {
-      state: 'unknown',
-      title: '安装到手机桌面',
-      lines: [
-        '安卓：用 Chrome 或 Edge 打开本页，点右上角 ⋮ →「安装应用 / 添加到主屏幕」',
-        'iPhone：用 Safari 打开 → 分享 → 添加到主屏幕'
-      ]
-    };
-  }
-
-  function installBannerHTML() {
-    if (INSTALL.standalone) return '';
-    if (S.data.settings && S.data.settings.hideInstall) return '';
-    var g = installGuide();
-    var icon = g.state === 'inapp' ? '💬' : g.state === 'weak' ? '⚠️' : INSTALL.ios ? '' : '📲';
-    var h = '<div class="ibanner' + (g.state === 'weak' || g.state === 'inapp' ? ' warn' : '') + '" id="ibanner">' +
-      '<div class="ib-ic">' + icon + '</div>' +
-      '<div class="grow"><div class="ib-t">' + esc(g.title) + '</div>' +
-      '<div class="ib-s">' + esc(g.lines[0]) + '</div></div>';
-    if (g.state === 'ready') {
-      h += '<button class="btn sm primary" id="ib-go" style="flex:0 0 auto">安装</button>';
-    } else {
-      h += '<button class="btn sm" id="ib-more" style="flex:0 0 auto">怎么做</button>';
-    }
-    h += '<button class="ib-x" id="ib-x" aria-label="忽略">×</button>';
-    h += '</div>';
-    return h;
-  }
-
-  function bindInstallBanner() {
-    var x = $('#ib-x');
-    if (x) x.onclick = function () {
-      S.data.settings.hideInstall = true; S.save(true);
-      var b = $('#ibanner'); if (b) b.remove();
-    };
-    var more = $('#ib-more');
-    if (more) more.onclick = function () { go('home', 'install', {}, '安装到桌面'); };
-    var goBtn = $('#ib-go');
-    if (goBtn) goBtn.onclick = doInstall;
-  }
-
-  function doInstall() {
-    if (!INSTALL.prompt) { go('home', 'install', {}, '安装到桌面'); return; }
-    INSTALL.prompt.prompt();
-    INSTALL.prompt.userChoice.then(function (r) {
-      if (r && r.outcome === 'accepted') toast('正在安装…');
-      else toast('已取消');
-      INSTALL.prompt = null;
-      var b = $('#ibanner'); if (b) b.remove();
-    });
-  }
-
-  VIEWS.install = function () {
-    setTop('安装到桌面', '');
-    var g = installGuide();
-    var h = '';
-    if (g.state === 'ready') {
-      h += '<button class="btn primary block mb12" id="in-go">立即安装到桌面</button>';
-    }
-    h += '<div class="card">';
-    h += '<div class="b mb12">' + esc(g.title) + '</div>';
-    g.lines.forEach(function (l, i) {
-      h += '<div class="row" style="gap:9px;align-items:flex-start;margin-bottom:9px">' +
-        '<span class="pill">' + (i + 1) + '</span>' +
-        '<span class="sm grow" style="line-height:1.55">' + esc(l) + '</span></div>';
-    });
-    h += '</div>';
-
-    h += '<div class="sec-title"><span>各浏览器支持情况</span></div>';
-    h += '<div class="card" style="padding:6px 0">';
-    [['Chrome / Edge / 三星浏览器', '✅ 真 App，全屏无地址栏'],
-     ['iPhone Safari', '✅ 真 App（分享 → 添加到主屏幕）'],
-     ['微信 / QQ / 钉钉内置', '❌ 装不了，需换浏览器打开'],
-     ['UC / QQ浏览器 / 夸克 / 百度', '⚠️ 只能建快捷方式，仍显示地址栏'],
-     ['小米 / 华为 / vivo / OPPO 自带', '⚠️ 多数同上']].forEach(function (r) {
-      h += '<div class="row between" style="padding:10px 16px;border-bottom:1px solid var(--line)">' +
-        '<span class="sm">' + esc(r[0]) + '</span>' +
-        '<span class="tiny dim" style="text-align:right">' + esc(r[1]) + '</span></div>';
-    });
-    h += '</div>';
-    view.innerHTML = h;
-    var b = $('#in-go');
-    if (b) b.onclick = doInstall;
-  };
-
-  /* =========================================================
    *  思维导图
    * ======================================================= */
   VIEWS.mind = function () {
@@ -1645,7 +1481,6 @@
       h += li('☁️', '云端同步', '未配置（当前纯本地保存）', 'cloud');
     }
     h += li('🎯', '设置', '考试日期 / 每日目标 / 版本号', 'settings');
-    h += li('📲', '安装到手机桌面', '装成 App，全屏无地址栏', 'installEntry');
     if (signed && isAdmin) h += li('🛡️', '管理后台', '看全班 40 人的进度', 'admin');
     h += li('💾', '数据备份', '导出 / 恢复学习进度', 'databak');
     h += '</div>';
@@ -1663,7 +1498,6 @@
         var g = el.dataset.go;
         if (g === 'cloud') go('me', 'cloud', {}, '云端同步');
         else if (g === 'settings') go('me', 'settings', {}, '设置');
-        else if (g === 'installEntry') go('me', 'install', {}, '安装到桌面');
         else if (g === 'admin') go('me', 'admin', {}, '管理后台');
         else if (g === 'databak') dataBackup();
       };
@@ -2075,29 +1909,6 @@
         }, 1200);
       }
 
-      /* 安装环境检测 */
-      detectInstall();
-      window.addEventListener('beforeinstallprompt', function (e) {
-        e.preventDefault();
-        INSTALL.prompt = e;
-        var c = cur();
-        if (c && c.tab === 'home' && stack.length === 1) VIEWS.home();
-      });
-      window.addEventListener('appinstalled', function () {
-        INSTALL.prompt = null;
-        INSTALL.standalone = true;
-        toast('已安装到桌面 🎉');
-        var c = cur();
-        if (c && c.tab === 'home' && stack.length === 1) VIEWS.home();
-      });
-      if (window.matchMedia) {
-        try {
-          window.matchMedia('(display-mode: standalone)').addEventListener('change', function () {
-            detectInstall();
-          });
-        } catch (err) { }
-      }
-
       if ('serviceWorker' in navigator) setupSW();
     });
   }
@@ -2142,8 +1953,7 @@
   window.App = {
     go: go, back: back, switchTab: switchTab, setTop: setTop,
     rootTabOf: rootTabOf, openSheet: openSheet, closeSheet: closeSheet,
-    toast: toast, esc: esc, CH: CH, TYPE: TYPE, DB: DB, BY_ID: BY_ID,
-    INSTALL: INSTALL, installGuide: installGuide, detectInstall: detectInstall
+    toast: toast, esc: esc, CH: CH, TYPE: TYPE, DB: DB, BY_ID: BY_ID
   };
 
   boot();
